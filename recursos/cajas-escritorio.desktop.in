@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cajas de Escritorio
+GenericName=Organizador del escritorio
+Comment=Cajas, widgets de reloj y clima, y fondos de pantalla
+Exec=@LANZADOR@ %u
+Icon=cajas-escritorio
+Terminal=false
+StartupNotify=false
+Categories=Settings;DesktopSettings;GTK;
+Keywords=cajas;fences;escritorio;iconos;fondo;wallpaper;reloj;clima;widget;

@@ -106,6 +106,19 @@ layer.onMotion(layer.rectFor(box).x + 2, layer.rectFor(box).y + 2);
 layer.onButtonRelease();
 check('respeta el tamano minimo', [box.cols, box.rows], [BoxStore.MIN_COLS, BoxStore.MIN_ROWS]);
 
+// --- el tamaño dado a mano manda sobre el crecimiento automatico ---
+// Sin esto una caja encogida a 1x1 se volvia a estirar sola hasta que cabian
+// todos sus iconos, y la barra de scroll no servia para nada.
+check('redimensionar a mano fija el tamaño', box.tamanoManual, true);
+check('una caja encogida a mano deja 19 de 20 para el scroll',
+    layer.ensureCapacity(box, 20), 19);
+check('y no ha crecido ni una celda', [box.cols, box.rows], [1, 1]);
+layer.setContent(box.id, 20);
+check('la caja de 1x1 tiene scroll', layer.hasScroll(box), true);
+check('y llega hasta el ultimo icono', layer.maxScroll(box), 19);
+layer.setContent(box.id, 0);
+box.tamanoManual = false;
+
 // --- la caja no se sale del grid al moverla ---
 layer.onButtonPress(layer.rectFor(box).x + 60, layer.rectFor(box).y + 10, fakeEvent(1));
 layer.onMotion(WIDTH + 500, HEIGHT + 500);
@@ -121,6 +134,7 @@ check('clic dentro del cuerpo no se consume (es para los iconos)',
 
 // --- crecimiento automatico cuando no caben los iconos ---
 box.col = 0; box.row = 0; box.cols = 3; box.rows = 3; box.plegada = false;
+box.tamanoManual = false;
 check('capacidad inicial (la cabecera ya no gasta una fila)', layer.cellsInside(box).length, 9);
 let sobran = layer.ensureCapacity(box, 15);
 check('crece hasta que caben los 15', layer.cellsInside(box).length >= 15, true);
@@ -173,6 +187,7 @@ box.color = null;
 
 // --- la forma que le das manda ---
 box.col = 0; box.row = 0; box.cols = 3; box.rows = 1; box.plegada = false; box.bloqueada = false;
+box.tamanoManual = false;
 check('una tira de una fila es una forma valida', layer.cellsInside(box).length, 3);
 layer.ensureCapacity(box, 10);
 check('la tira crece a lo ancho', box.cols >= 10, true);
@@ -474,5 +489,59 @@ check('busca un hueco que no pise nada',
     layer3._fits(spot, null, false), true);
 check('no devuelve hueco si no cabe en ninguna parte',
     layer3.findSpotFor({id: null, cols: COLUMNS, rows: ROWS, plegada: false}, 0, 0), null);
+
+// --- widgets: cajas con tipo, que no guardan iconos ---
+const tienda = new BoxStore.BoxStore();
+// sin tocar el JSON del usuario: se trabaja sobre la lista en memoria
+tienda._boxes = [];
+tienda.save = () => {};
+tienda._saveNow = () => {};
+const reloj = tienda.addBox({nombre: 'Reloj', tipo: 'reloj', col: 0, row: 0, cols: 4, rows: 2});
+const cajaIconos = tienda.addBox({nombre: 'Caja', col: 5, row: 0, cols: 3, rows: 3, reglas: ['*.pdf']});
+
+check('un widget se reconoce como tal', BoxStore.esWidget(reloj), true);
+check('una caja normal no', BoxStore.esWidget(cajaIconos), false);
+check('el tipo invalido cae en iconos',
+    tienda.addBox({nombre: 'X', tipo: 'inventado'}).tipo, 'iconos');
+check('el reloj nace con su configuracion por defecto',
+    [reloj.conf.formato24, reloj.conf.segundos, reloj.conf.fecha], [true, false, true]);
+
+// la conf se fusiona: cambiar una clave no borra las otras
+tienda.updateBox(reloj.id, {conf: {segundos: true}});
+check('updateBox fusiona la conf en vez de reemplazarla',
+    [reloj.conf.formato24, reloj.conf.segundos, reloj.conf.fecha], [true, true, true]);
+
+const clima = tienda.addBox({nombre: 'Clima', tipo: 'clima', col: 9, row: 0, cols: 2, rows: 2,
+    conf: {lugar: 'Santiago', lat: -33.45, lon: -70.66}});
+check('el clima guarda la coordenada', [clima.conf.lat, clima.conf.lon], [-33.45, -70.66]);
+check('y la unidad por defecto es celsius', clima.conf.unidad, 'c');
+tienda.updateBox(clima.id, {conf: {ultimo: {temp: 14, texto: 'Nublado'}}});
+check('la ultima lectura sobrevive a la fusion',
+    [clima.conf.lugar, clima.conf.ultimo.temp], ['Santiago', 14]);
+
+// un PDF del escritorio va a la caja de iconos, nunca a un widget
+const pdf = {uri: 'file:///x/informe.pdf', fileName: 'informe.pdf', attributeContentType: 'application/pdf'};
+check('las reglas no capturan iconos para un widget', tienda.boxIdFor(pdf), cajaIconos.id);
+tienda.updateBox(reloj.id, {reglas: ['*.pdf']});
+check('ni aunque el widget tenga reglas escritas a mano', tienda.boxIdFor(pdf), cajaIconos.id);
+
+const gridW = {monitorIndex: 0, queue_draw: () => {}, metrics};
+const layerW = new BoxLayer.BoxLayer(gridW, tienda, manager);
+gridW.boxLayer = layerW;
+check('un widget no ofrece celdas para iconos', layerW.cellsInside(reloj).length, 0);
+check('una caja normal si', layerW.cellsInside(cajaIconos).length, 9);
+check('y por eso su capacidad es cero (ni scroll ni crecimiento)',
+    [layerW.capacityOf(reloj), layerW.hasScroll(reloj)], [0, false]);
+check('pero sigue reservando sus celdas frente a los iconos sueltos',
+    layerW.cellAvailableFor({boxId: null}, 1, 1), false);
+
+const rw = layerW.rectFor(reloj);
+check('el widget entero es zona de arrastre (no solo la cabecera)',
+    layerW.hitTest(rw.x + rw.width / 2, rw.y + rw.height / 2).zone, 'header');
+check('salvo la esquina, que redimensiona',
+    layerW.hitTest(rw.x + rw.width - 4, rw.y + rw.height - 4).zone, 'resize');
+layerW.toggleCollapsed(reloj);
+check('un widget no se pliega', reloj.plegada, false);
+layerW.destroy();
 
 print(fallos === 0 ? '\nTodo correcto' : `\n${fallos} comprobaciones fallidas`);

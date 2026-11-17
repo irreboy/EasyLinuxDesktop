@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Abre la ventana de Cajas de Escritorio.
+#
+# No arranca nada: el proceso que dibuja el escritorio tiene que ser hijo del
+# shell para anclarse a la capa del fondo en Wayland, asi que lanzar otro no
+# serviria de nada. Esto le pide por D-Bus al que ya esta corriendo que
+# muestre su ventana (accion "configurar", registrada en app/ding.js).
+#
+#   cajas-escritorio            abre en Cajas
+#   cajas-escritorio fondos     abre en Fondos de pantalla
+set -u
+SECCION="${1:-cajas}"
+
+for APPID in net.vzion.cajas net.vzion.cajastest; do
+    if gapplication action "$APPID" configurar "\"$SECCION\"" 2>/dev/null; then
+        exit 0
+    fi
+done
+
+MENSAJE="Cajas de Escritorio no se está ejecutando.
+
+La ventana vive dentro de la extensión que dibuja el escritorio. Comprueba que
+está activada (Extensiones → Cajas de Escritorio) y, si acabas de instalarla,
+cierra sesión y vuelve a entrar: GNOME en Wayland no carga extensiones nuevas
+en caliente."
+
+if command -v zenity >/dev/null; then
+    zenity --error --no-wrap --title="Cajas de Escritorio" --text="$MENSAJE"
+elif command -v notify-send >/dev/null; then
+    notify-send "Cajas de Escritorio" "$MENSAJE"
+else
+    echo "$MENSAJE" >&2
+fi
+exit 1

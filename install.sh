@@ -10,11 +10,27 @@ DEST="$HOME/.local/share/gnome-shell/extensions/$UUID"
 echo "==> Instalando en $DEST"
 rm -rf "$DEST"
 mkdir -p "$DEST"
-cp -r "$SRC/app" "$SRC/schemas" "$DEST/"
+cp -r "$SRC/app" "$SRC/schemas" "$SRC/recursos" "$DEST/"
 cp "$SRC"/*.js "$SRC/metadata.json" "$DEST/"
 
 echo "==> Compilando esquemas"
 glib-compile-schemas "$DEST/schemas"
+
+# La aplicacion: lanzador, icono y entrada en la rejilla de aplicaciones. El
+# lanzador no arranca otro proceso (el del escritorio tiene que ser hijo del
+# shell para anclarse en Wayland): le habla por D-Bus al que ya corre.
+echo "==> Instalando el lanzador de la aplicacion"
+BIN="$HOME/.local/bin"
+ICONOS="$HOME/.local/share/icons/hicolor/scalable/apps"
+APPS="$HOME/.local/share/applications"
+mkdir -p "$BIN" "$ICONOS" "$APPS"
+install -m 755 "$SRC/recursos/cajas-escritorio" "$BIN/cajas-escritorio"
+install -m 644 "$SRC/recursos/cajas-escritorio.svg" "$ICONOS/cajas-escritorio.svg"
+sed "s|@LANZADOR@|$BIN/cajas-escritorio|" \
+    "$SRC/recursos/cajas-escritorio.desktop.in" > "$APPS/cajas-escritorio.desktop"
+chmod 644 "$APPS/cajas-escritorio.desktop"
+gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+update-desktop-database "$APPS" 2>/dev/null || true
 
 # Las dos extensiones dibujan los iconos del escritorio: no pueden convivir.
 if gnome-extensions list --enabled 2>/dev/null | grep -qx "$ZORIN_UUID"; then
@@ -47,12 +63,17 @@ cat <<'FIN'
 Listo. En Wayland hay que cerrar sesion y volver a entrar para que GNOME
 cargue la extension (un reinicio del shell con Alt+F2 r no funciona aqui).
 
-Despues:
+Despues, "Cajas de Escritorio" aparece en la rejilla de aplicaciones: ahi se
+ven y se configuran las cajas, los widgets y los fondos. Tambien:
   - clic derecho en el escritorio -> "Nueva caja aqui"
   - clic derecho en la cabecera de una caja -> renombrar, reglas, eliminar
   - arrastra la cabecera para mover, la esquina inferior derecha para
     redimensionar, el triangulo (o doble clic) para plegar
+  - clic derecho en el escritorio -> "Nuevo widget aqui" (reloj o clima)
+  - clic derecho en el escritorio -> "Fondos de pantalla..." (galeria,
+    descarga de wallhaven.cc y rotacion automatica)
+  - clic derecho en una imagen -> "Poner como fondo de pantalla"
 
-Configuracion: ~/.config/cajas-escritorio/cajas.json
+Configuracion: ~/.config/cajas-escritorio/cajas.json y fondos.json
 Para volver a los iconos de Zorin:  ./desinstalar.sh
 FIN

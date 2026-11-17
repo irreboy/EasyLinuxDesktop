@@ -26,6 +26,7 @@ const TemplatesScriptsManager = imports.templatesScriptsManager;
 const DesktopIconsUtil = imports.desktopIconsUtil;
 const Prefs = imports.preferences;
 const ShowErrorPopup = imports.showErrorPopup;
+const Fondos = imports.fondos;
 const SignalManager = imports.signalManager;
 
 const Gettext = imports.gettext.domain('cajas-escritorio');
@@ -428,6 +429,13 @@ var FileItemMenu = class {
 
         if (selectedItemsNum === 1) {
             this._addSeparator();
+            // Una imagen del escritorio es el fondo de pantalla mas a mano que
+            // hay: sin abrir ajustes ni buscarla de nuevo en el selector.
+            if (!fileItem.isDirectory && fileItem.path &&
+                Fondos.Fondos.esImagen(fileItem.fileName || '')) {
+                this._addElementToMenu('Poner como fondo de pantalla',
+                    () => this._desktopManager.ponerComoFondo(this._currentFileItem.path));
+            }
             this._addElementToMenu('Cambiar icono...', this._onChangeIconClicked.bind(this));
             if (fileItem.customIconUri) {
                 this._addElementToMenu('Restaurar icono original',

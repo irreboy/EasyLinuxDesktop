@@ -3,11 +3,16 @@
  * Modelo de datos y persistencia de las cajas.
  *
  * Una caja es un rectangulo en coordenadas de celda del grid del escritorio:
- *   {id, nombre, monitor, col, row, cols, rows, plegada, reglas: []}
+ *   {id, nombre, monitor, col, row, cols, rows, plegada, tipo, reglas: []}
+ *
+ * El `tipo` decide que hay dentro: 'iconos' es la caja de siempre; 'reloj' y
+ * 'clima' son widgets, que son cajas en todo lo demas (misma geometria en
+ * celdas, mismo mover y redimensionar, mismo JSON) pero no albergan iconos y
+ * se dibujan a su manera. Su ajuste propio vive en `conf`.
  *
  * Las asignaciones manuales (uri -> idCaja) tienen prioridad sobre las reglas.
  */
-/* exported BoxStore */
+/* exported BoxStore, esWidget, TIPOS */
 'use strict';
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
@@ -24,6 +29,14 @@ var LIBRE = '__libre__';
 /* Una sola celda de ancho o de alto es una forma valida: una tira de iconos. */
 var MIN_COLS = 1;
 var MIN_ROWS = 1;
+
+var TIPO_ICONOS = 'iconos';
+var TIPOS = [TIPO_ICONOS, 'reloj', 'clima'];
+
+/* Un widget ocupa celdas y se mueve como una caja, pero no recibe iconos. */
+function esWidget(box) {
+    return !!box && !!box.tipo && box.tipo !== TIPO_ICONOS;
+}
 
 var BoxStore = class {
     constructor() {
@@ -69,9 +82,12 @@ var BoxStore = class {
         if (!box || !box.id) {
             return null;
         }
+        const tipo = TIPOS.includes(box.tipo) ? String(box.tipo) : TIPO_ICONOS;
         return {
             id: String(box.id),
             nombre: box.nombre !== undefined ? String(box.nombre) : 'Caja',
+            tipo,
+            conf: this._sanitizeConf(tipo, box.conf),
             monitor: Number.isInteger(box.monitor) ? box.monitor : 0,
             col: Math.max(0, parseInt(box.col) || 0),
             row: Math.max(0, parseInt(box.row) || 0),
@@ -79,6 +95,9 @@ var BoxStore = class {
             rows: Math.max(MIN_ROWS, parseInt(box.rows) || MIN_ROWS),
             plegada: !!box.plegada,
             bloqueada: !!box.bloqueada,
+            /* El tamaño lo has dado tu con el tirador: la caja deja de crecer
+             * sola y lo que no cabe se alcanza con la barra de scroll. */
+            tamanoManual: !!box.tamanoManual,
             color: box.color ? String(box.color) : null,
             orden: box.orden ? String(box.orden) : null,
             scroll: Math.max(0, parseInt(box.scroll) || 0),
@@ -89,6 +108,37 @@ var BoxStore = class {
             iconSize: box.iconSize ? String(box.iconSize) : null,
             reglas: Array.isArray(box.reglas) ? box.reglas.map(r => String(r)) : [],
         };
+    }
+
+    /* Los ajustes propios de cada widget. Se validan igual que la caja para
+     * que un JSON editado a mano no pueda dejar el dibujo en NaN.
+     */
+    _sanitizeConf(tipo, conf) {
+        const c = conf && typeof conf === 'object' ? conf : {};
+        const bool = (valor, porDefecto) => valor === undefined || valor === null ? porDefecto : !!valor;
+        if (tipo === 'reloj') {
+            return {
+                formato24: bool(c.formato24, true),
+                segundos: bool(c.segundos, false),
+                fecha: bool(c.fecha, true),
+            };
+        }
+        if (tipo === 'clima') {
+            const numero = valor => {
+                const n = parseFloat(valor);
+                return Number.isFinite(n) ? n : null;
+            };
+            return {
+                lugar: c.lugar ? String(c.lugar) : null,
+                lat: numero(c.lat),
+                lon: numero(c.lon),
+                unidad: c.unidad === 'f' ? 'f' : 'c',
+                /* Ultima lectura buena: el widget tiene algo que pintar al
+                 * iniciar sesion, antes de que llegue la primera consulta. */
+                ultimo: c.ultimo && typeof c.ultimo === 'object' ? c.ultimo : null,
+            };
+        }
+        return {};
     }
 
     save() {
@@ -166,7 +216,12 @@ var BoxStore = class {
         if (!box) {
             return null;
         }
-        Object.assign(box, this._sanitize(Object.assign({}, box, props)));
+        // La conf se fusiona: quien cambia una sola clave no borra el resto.
+        const mezcla = Object.assign({}, box, props);
+        if (props.conf) {
+            mezcla.conf = Object.assign({}, box.conf, props.conf);
+        }
+        Object.assign(box, this._sanitize(mezcla));
         this.save();
         this._notify();
         return box;
@@ -213,6 +268,9 @@ var BoxStore = class {
             return manual;
         }
         for (let box of this._boxes) {
+            if (esWidget(box)) {
+                continue;
+            }
             if (this.matchesRules(box, fileItem)) {
                 return box.id;
             }
@@ -229,6 +287,9 @@ var BoxStore = class {
      *   mayores:100MB  a partir de ese tamaño (KB, MB o GB)
      */
     matchesRules(box, fileItem) {
+        if (esWidget(box)) {
+            return false;
+        }
         for (let rule of box.reglas) {
             if (this._matchRule(rule.trim(), fileItem)) {
                 return true;

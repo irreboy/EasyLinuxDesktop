@@ -31,6 +31,9 @@ const DesktopGrid = imports.desktopGrid;
 const DesktopIconsUtil = imports.desktopIconsUtil;
 const Prefs = imports.preferences;
 const BoxStore = imports.boxStore;
+const Clima = imports.clima;
+const Fondos = imports.fondos;
+const AppWindow = imports.appWindow;
 const Enums = imports.enums;
 const NotifyX11UnderWayland = imports.notifyX11UnderWayland;
 const DBusUtils = imports.dbusUtils;
@@ -230,8 +233,12 @@ var DesktopManager = class {
         cssProvider = undefined;
         this._configureSelectionColor();
         this.boxStore = new BoxStore.BoxStore();
+        this.clima = new Clima.Clima();
+        this.fondos = new Fondos.Fondos();
         this._createDesktopBackgroundMenu();
         this._createGridWindows();
+        this._programarClima();
+        this._programarRotacionFondo();
 
         DBusUtils.NautilusFileOperations2.connectToProxy('g-properties-changed', this._undoStatusChanged.bind(this));
         DBusUtils.GtkVfsMetadata.connectSignalToProxy('AttributeChanged', this._metadataChanged.bind(this));
@@ -263,6 +270,9 @@ var DesktopManager = class {
                 // El guardado va con retardo: sin esto, lo ultimo que se toque
                 // antes de cerrar sesion no llega al JSON.
                 this.boxStore.flush();
+                this._pararClima();
+                this._pararFondos();
+                this._cerrarApp();
                 for (let desktop of this._desktops) {
                     desktop.destroy();
                 }
@@ -1240,9 +1250,22 @@ var DesktopManager = class {
         newFolder.connect('activate', () => this.doNewFolder());
         this._menu.add(newFolder);
 
-        let newBox = new Gtk.MenuItem({label: 'Nueva caja aqui'});
+        let newBox = new Gtk.MenuItem({label: 'Nueva caja aquí'});
         newBox.connect('activate', () => this.createBoxAtClick());
         this._menu.add(newBox);
+
+        const widgetItem = new Gtk.MenuItem({label: 'Nuevo widget aquí'});
+        const widgetMenu = new Gtk.Menu();
+        for (let [etiqueta, tipo, cols, rows] of [
+            ['Reloj', 'reloj', 4, 2],
+            ['Clima', 'clima', 2, 2],
+        ]) {
+            const opcion = new Gtk.MenuItem({label: etiqueta});
+            opcion.connect('activate', () => this.createWidgetAtClick(tipo, cols, rows));
+            widgetMenu.add(opcion);
+        }
+        widgetItem.set_submenu(widgetMenu);
+        this._menu.add(widgetItem);
 
         // El cursor y los temas de iconos son ajustes del sistema: mejor
         // llevar a la herramienta de Zorin que duplicarla aqui a medias.
@@ -1286,6 +1309,14 @@ var DesktopManager = class {
         this._menu.add(this._openTerminalMenuItem);
 
         this._menu.add(new Gtk.SeparatorMenuItem());
+
+        const fondosItem = new Gtk.MenuItem({label: 'Fondos de pantalla…'});
+        fondosItem.connect('activate', () => this.abrirFondos());
+        this._menu.add(fondosItem);
+
+        const appItem = new Gtk.MenuItem({label: 'Cajas de Escritorio…'});
+        appItem.connect('activate', () => this.abrirConfiguracion('cajas'));
+        this._menu.add(appItem);
 
         this._changeBackgroundMenuItem = new Gtk.MenuItem({label: _('Change Background…')});
         this._changeBackgroundMenuItem.connect('activate', () => {
@@ -2070,34 +2101,257 @@ var DesktopManager = class {
         this.relayoutForBoxes();
     }
 
-    /* Crea una caja en la celda donde se hizo el ultimo clic derecho. */
-    createBoxAtClick() {
+    /* Crea una caja o un widget en la celda donde se hizo el ultimo clic
+     * derecho. Si ahi no cabe, busca el hueco libre mas cercano antes que
+     * nacer encima de otra caja.
+     */
+    _crearEnClick(props, anchoDeseado, altoDeseado) {
         const grid = this._clickGrid || this._desktops[0];
         if (!grid) {
-            return;
+            return null;
         }
         const [localX, localY] = grid.coordinatesGlobalToLocal(this._clickX, this._clickY);
         const [col, row] = grid.boxLayer.cellAt(localX, localY);
+        return this._crearEnGrid(grid, props, anchoDeseado, altoDeseado, col, row);
+    }
+
+    _crearEnGrid(grid, props, anchoDeseado, altoDeseado, col, row) {
+        if (!grid) {
+            return null;
+        }
         const m = grid.metrics;
-        const cols = Math.min(4, Math.max(BoxStore.MIN_COLS, m.maxColumns - col));
-        const rows = Math.min(4, Math.max(BoxStore.MIN_ROWS, m.maxRows - row));
-        // Donde se hizo clic puede estar pisando otra caja: se busca el hueco
-        // libre mas cercano antes que nacer una encima de otra.
+        const cols = Math.min(anchoDeseado, Math.max(BoxStore.MIN_COLS, m.maxColumns - col));
+        const rows = Math.min(altoDeseado, Math.max(BoxStore.MIN_ROWS, m.maxRows - row));
         const hueco = grid.boxLayer.findSpotFor({id: null, cols, rows, plegada: false}, col, row);
         if (!hueco) {
             new ShowErrorPopup.ShowErrorPopup(
-                'No queda sitio para otra caja',
-                'Haz sitio moviendo o plegando alguna de las que ya hay.',
+                'No queda sitio en el escritorio',
+                'Haz sitio moviendo o plegando alguna de las cajas que ya hay.',
                 false);
-            return;
+            return null;
         }
         const box = this.boxStore.addBox(Object.assign({
-            nombre: 'Caja nueva',
             monitor: grid.monitorIndex,
-        }, hueco));
+        }, props, hueco));
         this.boxStore.flush();
         this.relayoutForBoxes();
-        grid.boxLayer._askName(box);
+        return {box, grid};
+    }
+
+    createBoxAtClick() {
+        const creada = this._crearEnClick({nombre: 'Caja nueva'}, 4, 4);
+        if (creada) {
+            creada.grid.boxLayer._askName(creada.box);
+        }
+    }
+
+    /* Los widgets nacen con su tamaño tipico: el reloj apaisado, el clima
+     * cuadrado. Desde ahi se redimensionan como cualquier caja.
+     */
+    _propsWidget(tipo) {
+        const nombres = {reloj: 'Reloj', clima: 'Clima'};
+        return {
+            nombre: nombres[tipo] || 'Widget',
+            tipo,
+            // El widget no crece solo: su tamaño es cosa tuya.
+            tamanoManual: true,
+        };
+    }
+
+    createWidgetAtClick(tipo, cols, rows) {
+        const creada = this._crearEnClick(this._propsWidget(tipo), cols, rows);
+        if (!creada) {
+            return;
+        }
+        creada.grid.boxLayer._armarTick();
+        if (tipo === 'clima') {
+            // Sin ciudad no hay nada que pintar: se pregunta al crearlo.
+            creada.grid.boxLayer._askCiudad(creada.box);
+        }
+    }
+
+    /* ------------------------------ fondos ------------------------------ */
+
+    /* ------------------------ la aplicacion ----------------------------- */
+
+    /* La ventana de ajustes, en la seccion que se pida. Es una sola: volver a
+     * pedirla la trae al frente en vez de abrir otra.
+     */
+    abrirConfiguracion(seccion = null) {
+        if (!this._app) {
+            this._app = new AppWindow.AppWindow(this);
+        }
+        this._app.present(seccion);
+        return this._app;
+    }
+
+    /* La usa boxLayer para que sus dialogos salgan sobre la ventana de la
+     * aplicacion cuando esta abierta, y no detras del escritorio.
+     */
+    get ventanaApp() {
+        return this._app ? this._app.window : null;
+    }
+
+    alCerrarseLaApp() {
+        this._app = null;
+    }
+
+    abrirFondos() {
+        this.abrirConfiguracion('fondos');
+    }
+
+    get codePath() {
+        return this._codePath;
+    }
+
+    gridDeMonitor(indice) {
+        return this._desktops.find(d => d.monitorIndex === indice) || this._desktops[0] || null;
+    }
+
+    repintarMonitor(indice) {
+        const grid = this.gridDeMonitor(indice);
+        if (grid) {
+            grid.queue_draw();
+        }
+    }
+
+    /* Cuantos iconos del escritorio han caido en esta caja. */
+    iconosEnCaja(boxId) {
+        return this._fileList.filter(f => f.boxId === boxId).length;
+    }
+
+    /* Crear desde la ventana: no hay clic al que agarrarse, asi que la caja
+     * nace en el primer hueco libre de la pantalla primaria.
+     */
+    crearCajaDesdeApp(props, cols, rows) {
+        const grid = this._desktops[this._primaryIndex] || this._desktops[0];
+        const creada = this._crearEnGrid(grid, props, cols, rows, 0, 0);
+        return creada ? creada.box : null;
+    }
+
+    crearWidgetDesdeApp(tipo, cols, rows) {
+        const grid = this._desktops[this._primaryIndex] || this._desktops[0];
+        const creada = this._crearEnGrid(grid, this._propsWidget(tipo), cols, rows, 0, 0);
+        if (!creada) {
+            return null;
+        }
+        creada.grid.boxLayer._armarTick();
+        return creada.box;
+    }
+
+    /* Pone una imagen del escritorio como fondo de pantalla. */
+    ponerComoFondo(ruta) {
+        if (this.fondos.ponerFondo(ruta)) {
+            return;
+        }
+        new ShowErrorPopup.ShowErrorPopup(
+            'No se pudo poner como fondo',
+            `GNOME no aceptó ${GLib.path_get_basename(ruta)} como fondo de pantalla.`,
+            false);
+    }
+
+    /* La rotacion se comprueba cada minuto contra el reloj: asi un rato con el
+     * equipo apagado no reinicia la cuenta ni dispara diez cambios seguidos.
+     */
+    _programarRotacionFondo() {
+        if (this._rotacionID) {
+            return;
+        }
+        this._rotacionID = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 60, () => {
+            if (this.fondos.tocaRotar()) {
+                this.fondos.rotar();
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    /* ------------------------------ clima ------------------------------- */
+
+    get _widgetsClima() {
+        return this.boxStore.boxes.filter(b => b.tipo === 'clima');
+    }
+
+    /* Refresca un widget de clima, o todos si no se da ninguno. */
+    actualizarClima(boxId = null) {
+        const widgets = boxId
+            ? this._widgetsClima.filter(b => b.id === boxId)
+            : this._widgetsClima;
+        for (let box of widgets) {
+            const conf = box.conf || {};
+            if (!conf.lat || !conf.lon) {
+                continue;
+            }
+            this.clima.consultar(conf.lat, conf.lon, (error, dato) => {
+                if (error) {
+                    print(`Cajas: no se pudo consultar el clima: ${error}`);
+                    // Se queda la ultima lectura, marcada para que se note.
+                    if (conf.ultimo) {
+                        this.boxStore.updateBox(box.id, {
+                            conf: {ultimo: Object.assign({}, conf.ultimo, {caducado: true})},
+                        });
+                        this._repintarWidget(box.id);
+                    }
+                    return;
+                }
+                this.boxStore.updateBox(box.id, {conf: {ultimo: dato}});
+                this._repintarWidget(box.id);
+            });
+        }
+    }
+
+    _cerrarApp() {
+        if (this._app) {
+            this._app.window.destroy();
+            this._app = null;
+        }
+    }
+
+    _pararFondos() {
+        if (this._rotacionID) {
+            GLib.source_remove(this._rotacionID);
+            this._rotacionID = 0;
+        }
+        this.fondos.destroy();
+    }
+
+    _pararClima() {
+        for (let campo of ['_climaInicialID', '_climaID']) {
+            if (this[campo]) {
+                GLib.source_remove(this[campo]);
+                this[campo] = 0;
+            }
+        }
+        this.clima.destroy();
+    }
+
+    _repintarWidget(boxId) {
+        const box = this.boxStore.getBox(boxId);
+        if (!box) {
+            return;
+        }
+        for (let desktop of this._desktops) {
+            if (desktop.monitorIndex === box.monitor) {
+                desktop.queue_draw();
+            }
+        }
+    }
+
+    /* Primera consulta poco despues de arrancar (no retrasar el inicio de
+     * sesion) y luego cada media hora, que es lo que tarda en cambiar algo.
+     */
+    _programarClima() {
+        if (this._climaInicialID || this._climaID) {
+            return;
+        }
+        this._climaInicialID = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 5, () => {
+            this._climaInicialID = 0;
+            this.actualizarClima();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._climaID = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 1800, () => {
+            this.actualizarClima();
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
     _updateWritableByOthers() {

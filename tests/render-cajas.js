@@ -23,6 +23,19 @@ const boxes = [
     {id: 'b5', nombre: 'Rojo', monitor: 0, col: 0, row: 6, cols: 2, rows: 3, plegada: false, color: 'rojo', reglas: []},
     {id: 'b6', nombre: 'Violeta', monitor: 0, col: 3, row: 6, cols: 2, rows: 3, plegada: false, color: 'violeta', reglas: []},
     {id: 'b7', nombre: 'Turquesa', monitor: 0, col: 6, row: 7, cols: 3, rows: 2, plegada: false, color: 'turquesa', reglas: []},
+    /* widgets: cajas con tipo. No llevan cabecera ni admiten iconos. */
+    {id: 'w1', nombre: 'Reloj', tipo: 'reloj', monitor: 0, col: 11, row: 6, cols: 4, rows: 2, plegada: false, color: null, reglas: [],
+        conf: {formato24: true, segundos: false, fecha: true}},
+    {id: 'w2', nombre: 'Reloj 12h', tipo: 'reloj', monitor: 0, col: 9, row: 0, cols: 2, rows: 1, plegada: false, color: 'violeta', reglas: [],
+        conf: {formato24: false, segundos: false, fecha: true}},
+    {id: 'w3', nombre: 'Clima', tipo: 'clima', monitor: 0, col: 15, row: 0, cols: 1, rows: 3, plegada: false, color: 'turquesa', reglas: [],
+        conf: {lugar: 'Santiago', lat: -33.45, lon: -70.66, unidad: 'c',
+            ultimo: {temp: 14.3, min: 7.1, max: 21.8, texto: 'Parcialmente nublado', icono: '\u26c5'}}},
+    {id: 'w4', nombre: 'Clima sin ciudad', tipo: 'clima', monitor: 0, col: 2, row: 6, cols: 1, rows: 3, plegada: false, color: null, reglas: [],
+        conf: {lugar: null, lat: null, lon: null, unidad: 'c', ultimo: null}},
+    {id: 'w5', nombre: 'Clima 2x2', tipo: 'clima', monitor: 0, col: 9, row: 2, cols: 2, rows: 2, plegada: false, color: null, reglas: [],
+        conf: {lugar: 'Santiago de Chile', lat: -33.45, lon: -70.66, unidad: 'c',
+            ultimo: {temp: 23.4, min: 11.2, max: 24.8, texto: 'Casi despejado', icono: '\ud83c\udf24\ufe0f'}}},
 ];
 
 const fakeStore = {
@@ -132,4 +145,10 @@ const hitToggle = layer.hitTest(r1.x + 8, r1.y + 14);
 print(`hitTest triangulo -> ${hitToggle ? hitToggle.zone : 'nada'} (debe ser toggle)`);
 const hitGrip = layer.hitTest(r1.x + r1.width - 5, r1.y + r1.height - 5);
 print(`hitTest esquina -> ${hitGrip ? hitGrip.zone : 'nada'} (debe ser resize)`);
+const w1 = boxes.find(b => b.id === 'w1');
+print(`widget reloj: celdas utiles=${layer.cellsInside(w1).length} (debe ser 0: no admite iconos)`);
+const hitW = layer.hitTest(layer.rectFor(w1).x + 40, layer.rectFor(w1).y + 60);
+print(`hitTest centro del widget -> ${hitW ? hitW.zone : 'nada'} (debe ser header: se arrastra desde cualquier punto)`);
+const libreEnWidget = layer.cellAvailableFor({boxId: null}, w1.col + 1, w1.row);
+print(`icono libre sobre el widget: ${libreEnWidget} (debe ser false: el widget reserva sus celdas)`);
 print(`PNG: ${out}`);

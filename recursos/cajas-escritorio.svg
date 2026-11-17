@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Icono de Cajas de Escritorio: dos cajas con cabecera sobre el escritorio,
+     y el reloj del widget asomando en una esquina. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="fondo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d4a6b"/>
+      <stop offset="1" stop-color="#16293f"/>
+    </linearGradient>
+    <linearGradient id="cristal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.14"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#fondo)"/>
+
+  <!-- caja alta, con su cabecera de color -->
+  <g>
+    <rect x="9" y="13" width="21" height="38" rx="4" fill="url(#cristal)"/>
+    <path d="M9 17a4 4 0 0 1 4-4h13a4 4 0 0 1 4 4v2H9z" fill="#5aa9e6"/>
+    <g fill="#ffffff" fill-opacity="0.75">
+      <rect x="13" y="24" width="6" height="6" rx="1.5"/>
+      <rect x="21" y="24" width="6" height="6" rx="1.5"/>
+      <rect x="13" y="33" width="6" height="6" rx="1.5"/>
+      <rect x="21" y="33" width="6" height="6" rx="1.5"/>
+      <rect x="13" y="42" width="6" height="6" rx="1.5"/>
+    </g>
+  </g>
+
+  <!-- caja ancha y baja -->
+  <g>
+    <rect x="34" y="13" width="21" height="19" rx="4" fill="url(#cristal)"/>
+    <path d="M34 17a4 4 0 0 1 4-4h13a4 4 0 0 1 4 4v2H34z" fill="#63c7a6"/>
+    <g fill="#ffffff" fill-opacity="0.75">
+      <rect x="38" y="24" width="6" height="5" rx="1.5"/>
+      <rect x="46" y="24" width="6" height="5" rx="1.5"/>
+    </g>
+  </g>
+
+  <!-- el widget de reloj -->
+  <g>
+    <rect x="34" y="36" width="21" height="15" rx="4" fill="#ffffff" fill-opacity="0.12"/>
+    <circle cx="44.5" cy="43.5" r="5.5" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="1.6"/>
+    <path d="M44.5 40.2v3.6l2.4 1.5" fill="none" stroke="#ffffff" stroke-opacity="0.95"
+          stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

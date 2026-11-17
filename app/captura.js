@@ -4,7 +4,7 @@
  * fondo de pantalla real y lo guarda en un PNG. Existe porque GNOME en Wayland
  * no deja hacer capturas de pantalla desde fuera.
  */
-/* exported capturar */
+/* exported capturar, capturarVentana */
 'use strict';
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
@@ -53,6 +53,31 @@ function _pintarFondo(cr, ancho, alto) {
 }
 
 /**
+ * Retrata una ventana cualquiera (la del escritorio o la de la aplicacion).
+ *
+ * @param ventana Gtk.Window ya mostrada
+ * @param ruta destino del PNG
+ * @param pintarFondo si se dibuja antes el fondo de pantalla del usuario
+ */
+function capturarVentana(ventana, ruta, pintarFondo) {
+    const asignacion = ventana.get_allocation();
+    const ancho = Math.max(1, asignacion.width);
+    const alto = Math.max(1, asignacion.height);
+    const superficie = new Cairo.ImageSurface(Cairo.Format.ARGB32, ancho, alto);
+    const cr = new Cairo.Context(superficie);
+    if (pintarFondo) {
+        _pintarFondo(cr, ancho, alto);
+    } else {
+        cr.setSourceRGB(0.13, 0.13, 0.13);
+        cr.paint();
+    }
+    ventana.draw(cr);
+    superficie.flush();
+    superficie.writeToPNG(ruta);
+    print(`Captura guardada en ${ruta} (${ancho}x${alto})`);
+}
+
+/**
  * @param desktopManager gestor con los grids ya montados
  * @param ruta destino del PNG
  */
@@ -62,16 +87,16 @@ function capturar(desktopManager, ruta) {
         print('Captura: no hay ningun escritorio que retratar');
         return;
     }
-    const ventana = grid.window;
-    const asignacion = ventana.get_allocation();
-    const ancho = Math.max(1, asignacion.width);
-    const alto = Math.max(1, asignacion.height);
+    capturarVentana(grid.window, ruta, true);
 
-    const superficie = new Cairo.ImageSurface(Cairo.Format.ARGB32, ancho, alto);
-    const cr = new Cairo.Context(superficie);
-    _pintarFondo(cr, ancho, alto);
-    ventana.draw(cr);
-    superficie.flush();
-    superficie.writeToPNG(ruta);
-    print(`Captura guardada en ${ruta} (${ancho}x${alto})`);
+    // CAJAS_CAPTURA_APP=cajas retrata ademas la ventana de la aplicacion, que
+    // es la otra cosa que no se puede ver de fuera en Wayland.
+    const seccion = GLib.getenv('CAJAS_CAPTURA_APP');
+    if (seccion && desktopManager.ventanaApp) {
+        const punto = ruta.lastIndexOf('.');
+        const destino = punto > 0
+            ? `${ruta.slice(0, punto)}-app${ruta.slice(punto)}`
+            : `${ruta}-app.png`;
+        capturarVentana(desktopManager.ventanaApp, destino, false);
+    }
 }

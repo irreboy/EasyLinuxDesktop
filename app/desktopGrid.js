@@ -25,6 +25,7 @@ const Prefs = imports.preferences;
 const Enums = imports.enums;
 const DesktopIconsUtil = imports.desktopIconsUtil;
 const SignalManager = imports.signalManager;
+const BoxStore = imports.boxStore;
 const BoxLayer = imports.boxLayer;
 
 const Gettext = imports.gettext.domain('cajas-escritorio');
@@ -198,7 +199,10 @@ var DesktopGrid = class extends SignalManager.SignalManager{
         }
         const [x, y] = this.coordinatesGlobalToLocal(X, Y);
         const [col, row] = this._boxLayer.cellAt(x, y);
-        return this._boxLayer.boxAtCell(col, row);
+        const box = this._boxLayer.boxAtCell(col, row);
+        // Soltar un icono sobre el reloj o el clima no lo mete ahi dentro:
+        // un widget no guarda iconos, asi que cuenta como fondo libre.
+        return BoxStore.esWidget(box) ? null : box;
     }
 
     updateGridDescription(desktopDescription) {
@@ -293,7 +297,21 @@ var DesktopGrid = class extends SignalManager.SignalManager{
     destroy() {
         this._destroying = true;
         this.disconnectAllSignals();
+        // El reloj deja un temporizador vivo: hay que pararlo o seguiria
+        // repintando una ventana que ya no existe al cambiar de monitores.
+        this._boxLayer.destroy();
         this._window.destroy();
+    }
+
+    /* Repintar solo un trozo: el reloj no necesita invalidar el escritorio
+     * entero cada minuto (ni cada segundo, si muestra los segundos).
+     */
+    queueDrawArea(x, y, width, height) {
+        if (this._destroying) {
+            return;
+        }
+        this._container.queue_draw_area(
+            Math.floor(x), Math.floor(y), Math.ceil(width), Math.ceil(height));
     }
 
     setDropDestination(dropDestination) {
@@ -338,7 +356,8 @@ var DesktopGrid = class extends SignalManager.SignalManager{
         if (!global) {
             const [col, row] = this._boxLayer.cellAt(x, y);
             const box = this._boxLayer.boxAtCell(col, row);
-            if (this._boxLayer.setDropTarget(box ? box.id : null)) {
+            const destino = BoxStore.esWidget(box) ? null : box;
+            if (this._boxLayer.setDropTarget(destino ? destino.id : null)) {
                 this.queue_draw();
             }
             x = this._elementWidth * Math.floor(x / this._elementWidth);

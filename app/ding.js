@@ -174,6 +174,25 @@ const dingApp = new Gtk.Application({
 dingApp.connect('startup', () => {
     Prefs.init(codePath);
     dbusManager = DBusUtils.init();
+
+    /* El lanzador de la rejilla de aplicaciones no arranca otro proceso (este
+     * necesita ser hijo del shell para anclarse al escritorio en Wayland):
+     * invoca esta accion por D-Bus y la ventana la abre el que ya corre.
+     *
+     *   gapplication action net.vzion.cajas configurar '"cajas"'
+     */
+    const configurar = Gio.SimpleAction.new('configurar', GLib.VariantType.new('s'));
+    configurar.connect('activate', (accion, parametro) => {
+        if (!desktopManager) {
+            dingApp.activate();
+        }
+        if (!desktopManager) {
+            return;
+        }
+        const seccion = parametro ? parametro.deepUnpack() : '';
+        desktopManager.abrirConfiguracion(seccion || null);
+    });
+    dingApp.add_action(configurar);
 });
 
 /* Modo retrato: CAJAS_CAPTURA=/ruta/foto.png lo dibuja todo y sale. */
@@ -183,6 +202,15 @@ function _programarCaptura() {
         return;
     }
     const espera = parseInt(GLib.getenv('CAJAS_CAPTURA_ESPERA')) || 6;
+    // Con CAJAS_CAPTURA_APP la ventana de la aplicacion tiene que estar ya
+    // abierta cuando llegue el momento de dibujarla.
+    const seccionApp = GLib.getenv('CAJAS_CAPTURA_APP');
+    if (seccionApp) {
+        GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, Math.max(1, espera - 3), () => {
+            desktopManager.abrirConfiguracion(seccionApp);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
     GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, espera, () => {
         try {
             imports.captura.capturar(desktopManager, destino);

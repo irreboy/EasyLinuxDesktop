@@ -5,14 +5,16 @@ Wayland). Fork de `zorin-desktop-icons`. Ver README.md para uso y arquitectura.
 
 ## Donde esta
 
-Nucleo funcional terminado y probado en ventana de desarrollo. Instalado como
-extension real del escritorio; **falta la ronda de comprobacion en el
-escritorio de verdad con las dos pantallas** (exige cerrar sesion).
+Nucleo funcional terminado y probado en ventana de desarrollo. **Lo instalado
+en el escritorio es anterior a los widgets y a los fondos**: hay que volver a
+pasar `./install.sh` y cerrar sesion. Sigue pendiente la ronda de comprobacion
+en el escritorio de verdad con las dos pantallas.
 
 Funciona: crear, mover, redimensionar, plegar, renombrar y borrar cajas;
 persistencia en JSON; auto-clasificacion por reglas; asignacion manual
 arrastrando iconos dentro y fuera; crecimiento automatico de la caja cuando
-sus iconos no caben, con aviso en la cabecera si ya no puede crecer; rejilla
+sus iconos no caben, que se apaga en cuanto le das el tamaño a mano (asi una
+caja de 1x1 se queda de 1x1 y lo demas se ve con el scroll); rejilla
 interior propia (la cabecera no gasta una fila); acento de color; orden
 interno (nombre, tipo, fecha, tamaño); fijar una caja; reglas por fecha y
 tamaño con contador en vivo; resaltado de la caja destino al arrastrar;
@@ -21,6 +23,20 @@ mover cajas entre pantallas (arrastrando o por el menu de la cabecera);
 crecimiento fiel a la forma (tiras, columnas y cuadradas); barra de scroll
 cuando el contenido no cabe; emoji, brillo del cristal graduable y tamaño de
 icono por caja; icono propio por archivo; acceso a Zorin Appearance.
+
+Widgets de **reloj** y **clima** (cajas con `tipo`, sin cabecera y sin iconos
+dentro): el reloj con 12/24 h, segundos y fecha opcionales, repintando solo su
+area; el clima con buscador de ciudad, Celsius/Fahrenheit y refresco cada media
+hora contra Open-Meteo.
+
+**Fondos de pantalla**: gestor propio con galeria de `~/Imagenes/Fondos`,
+importar imagenes, busqueda y descarga en wallhaven.cc, rotacion automatica, y
+*Poner como fondo de pantalla* en el menu de cualquier imagen del escritorio.
+
+**La aplicacion** (`app/appWindow.js`): ventana con lanzador propio en la
+rejilla de aplicaciones e icono, con cinco secciones (Cajas, Widgets, Fondos,
+Escritorio y Acerca de). La de Escritorio reaprovecha el cuadro de ajustes
+heredado del fork, que ya esta traducido.
 
 ## En cola
 
@@ -32,7 +48,8 @@ operaciones de Nautilus (que dan deshacer). No empezarlo sin acordar antes ese
 comportamiento.
 
 Menores: encoger una caja automaticamente cuando le sobra sitio; iconos mas
-pequeños dentro de cajas pequeñas.
+pequeños dentro de cajas pequeñas; mas paginas de resultados en wallhaven (hoy
+solo se trae la primera); prevision de varios dias en el widget de clima.
 
 ## Como ver el resultado
 
@@ -44,8 +61,7 @@ cerrar sesion. En modo retrato la ventana se pinta transparente y sin marco
 
 ## Siguiente paso
 
-Ya instalado con los arreglos. Cerrar sesion, entrar y comprobar en el
-escritorio real:
+`./install.sh`, cerrar sesion, entrar y comprobar en el escritorio real:
 
 1. Que las cajas quedan por debajo de los iconos, que el clic derecho en la
    cabecera abre el menu, y que la transparencia se ve bien sobre el fondo.
@@ -55,6 +71,15 @@ escritorio real:
    mover una ventana entre pantallas no las descoloca.
 3. Mover y agrandar varias cajas, cerrar sesion inmediatamente y comprobar al
    volver que los cambios siguen ahi.
+4. Widgets: crear un reloj y un clima, comprobar que el reloj cambia de minuto
+   solo, que arrastrar un icono encima de un widget lo deja al lado (no dentro)
+   y que el clima trae datos tras elegir ciudad.
+5. Fondos: *Fondos de pantalla...*, poner uno de la carpeta y otro de
+   wallhaven. Con Hidamari activo el fondo volvera al suyo: es lo esperado, y
+   el gestor avisa al abrirse.
+6. La aplicacion: que *Cajas de Escritorio* salga en la rejilla de
+   aplicaciones con su icono y abra la ventana; que las listas reflejen lo que
+   hay en el escritorio y que moviendo una caja se actualicen solas.
 
 ## Aprendido probando
 
@@ -98,6 +123,34 @@ puede haber crecido sobre celdas que ocupaban iconos sueltos.
 
 ## Decisiones tomadas
 
+- **Un widget es una caja con `tipo`**, no una capa aparte. Asi hereda tal cual
+  la geometria en celdas, mover y redimensionar con colisiones, el reanclaje a
+  monitores, el color y el brillo, y el mismo JSON. Lo unico propio es el
+  dibujo, su menu y tres excepciones: `cellsInside` devuelve cero celdas (no
+  admite iconos, ni scroll, ni crecimiento), `boxIdFor` lo salta aunque tenga
+  reglas escritas a mano, y `hitTest` devuelve `header` en todo su cuerpo, que
+  es como se arrastra sin tener cabecera.
+
+- **Clima con Open-Meteo**, sin cuenta ni clave: solo viaja la coordenada que
+  el usuario eligio. La busqueda de ciudad usa su geocoder. La ultima lectura
+  se guarda en el JSON para tener algo que pintar nada mas iniciar sesion.
+
+- **La ventana vive dentro del proceso del escritorio**, y el lanzador no
+  arranca nada: le pide por D-Bus (accion `configurar`, registrada en ding.js)
+  que la muestre. Ese proceso tiene que ser hijo del shell para anclarse a la
+  capa del fondo en Wayland, asi que una segunda instancia no serviria; y
+  compartiendo proceso no hay dos copias de los datos que sincronizar. El
+  lanzador prueba `net.vzion.cajas` y luego `net.vzion.cajastest` (dev.sh), y
+  si no hay ninguno avisa con zenity en vez de abrir una ventana muerta.
+
+- **Los botones de la ventana reutilizan los menus del escritorio** en vez de
+  repetir sus opciones: *Mas opciones...* llama a `showBoxMenu` con el boton
+  como anclaje. Un sitio donde mantenerlas, no dos.
+
+- **Los fondos no se dibujan aqui**: se escriben las dos claves de
+  `org.gnome.desktop.background` (clara y oscura, que con el tema automatico de
+  Zorin hay que tocar juntas) y lo pinta GNOME.
+
 - **El cursor y los temas de iconos NO se implementan aqui.** Zorin Appearance
   y GNOME Tweaks ya estan instalados y lo hacen mejor, con catalogo y vista
   previa, y son ajustes de todo el sistema, no de las cajas. Lo que si falta
@@ -123,6 +176,13 @@ puede haber crecido sobre celdas que ocupaban iconos sueltos.
 
 ## Avisos
 
+- **dconf ignora `XDG_CONFIG_HOME`**: las escrituras van al demonio del bus de
+  sesion, que usa el entorno real. Probar los fondos con el config aislado
+  cambia el fondo de verdad. `tests/fondos.js` solo corre dentro de
+  `dbus-run-session` y se planta si no lo detecta (`CAJAS_BUS_AISLADO`).
+- **Hidamari** (fondo animado) reescribe `picture-uri` por su cuenta: lo que
+  ponga el gestor de fondos puede durar poco. Se detecta por la ruta del fondo
+  actual y se avisa en la ventana, no se pelea con el.
 - Las dos extensiones no pueden convivir: `install.sh` desactiva la de Zorin.
 - `app/ding.js` tenia un bug del upstream en modo linea de comandos (generaba
   la clave `zoom` donde el grid espera `scaleFactor`, dejando la geometria en

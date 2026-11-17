@@ -10,6 +10,7 @@
 'use strict';
 const Gtk = imports.gi.Gtk;
 const Gdk = imports.gi.Gdk;
+const GLib = imports.gi.GLib;
 const Pango = imports.gi.Pango;
 const PangoCairo = imports.gi.PangoCairo;
 
@@ -27,6 +28,10 @@ var COLORES = {
     violeta: [0.70, 0.55, 0.95],
     turquesa: [0.28, 0.78, 0.76],
 };
+/* Una lectura de clima mas vieja que esto ya no es el tiempo que hace: se
+ * sigue mostrando, pero avisando. Igual que CADUCA en clima.js.
+ */
+const CLIMA_CADUCA = 2 * 3600;
 const RESIZE_GRIP = 18;
 const SCROLLBAR_WIDTH = 10;
 const TOGGLE_WIDTH = 26;
@@ -43,6 +48,57 @@ var BoxLayer = class {
         this._preview = null;
         this._counts = {};
         this._dropTargetId = null;
+        this._tickID = 0;
+        this._armarTick();
+    }
+
+    /* El reloj se repinta solo. Se rearma en cada disparo en vez de usar un
+     * intervalo fijo: asi el cambio de minuto cae en el segundo exacto aunque
+     * el proceso se haya dormido, y sin segundos solo hay un repintado por
+     * minuto en vez de sesenta.
+     */
+    _armarTick() {
+        if (this._tickID) {
+            GLib.source_remove(this._tickID);
+            this._tickID = 0;
+        }
+        const relojes = this.boxes.filter(b => b.tipo === 'reloj');
+        if (!relojes.length) {
+            return;
+        }
+        const conSegundos = relojes.some(b => b.conf && b.conf.segundos);
+        const ahora = GLib.DateTime.new_now_local();
+        const resto = ahora.get_seconds() % 1;
+        const espera = conSegundos
+            ? Math.max(100, Math.round((1 - resto) * 1000))
+            : Math.max(100, Math.round((60 - ahora.get_second() - resto) * 1000));
+        this._tickID = GLib.timeout_add(GLib.PRIORITY_DEFAULT, espera, () => {
+            this._tickID = 0;
+            for (let box of this.boxes) {
+                if (box.tipo === 'reloj') {
+                    this._repintar(box);
+                }
+            }
+            this._armarTick();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /* Repinta solo el area de una caja, no todo el escritorio. */
+    _repintar(box) {
+        const r = this.rectFor(box);
+        if (this._grid.queueDrawArea) {
+            this._grid.queueDrawArea(r.x, r.y, r.width, r.height);
+        } else {
+            this._grid.queue_draw();
+        }
+    }
+
+    destroy() {
+        if (this._tickID) {
+            GLib.source_remove(this._tickID);
+            this._tickID = 0;
+        }
     }
 
     setCount(boxId, cuantos) {
@@ -191,7 +247,9 @@ var BoxLayer = class {
     cellsInside(box) {
         const r = this.rectFor(box);
         const cells = [];
-        if (box.plegada) {
+        // Un widget ocupa sus celdas pero no admite iconos dentro: sin celdas
+        // utiles no hay reparto, ni barra de scroll, ni crecimiento automatico.
+        if (box.plegada || BoxStore.esWidget(box)) {
             return cells;
         }
         for (let row = r.row; row < r.row + r.rows; row++) {
@@ -234,7 +292,7 @@ var BoxLayer = class {
         if (!box) {
             return !wanted;
         }
-        return wanted && box.id === wanted;
+        return !!wanted && box.id === wanted;
     }
 
     /* Rectangulo logico que ocupa una caja (plegada: solo la cabecera). */
@@ -322,8 +380,11 @@ var BoxLayer = class {
         if (box.plegada) {
             return 0;
         }
-        if (box.bloqueada) {
-            // Fijada: respeta el tamaño tal cual, aunque sobren iconos.
+        if (box.bloqueada || box.tamanoManual) {
+            // Fijada, o con un tamaño dado a mano con el tirador: respeta ese
+            // tamaño tal cual, aunque sobren iconos. Para eso esta el scroll:
+            // si aqui creciese, una caja de 1x1 volveria a estirarse sola y no
+            // habria forma de tener una caja mas pequeña que su contenido.
             return Math.max(0, necesarias - this.cellsInside(box).length);
         }
         // La direccion se decide una sola vez, con la forma que tiene ahora:
@@ -380,6 +441,16 @@ var BoxLayer = class {
                 localY < r.y || localY > r.y + r.height) {
                 continue;
             }
+            // Un widget no lleva cabecera (estropearia el dibujo): se arrastra
+            // desde cualquier punto y el clic derecho abre su menu ahi mismo.
+            if (BoxStore.esWidget(box)) {
+                if (!box.bloqueada &&
+                    localX >= r.x + r.width - RESIZE_GRIP &&
+                    localY >= r.y + r.height - RESIZE_GRIP) {
+                    return {box, zone: 'resize'};
+                }
+                return {box, zone: 'header'};
+            }
             if (localY <= r.y + HEADER_HEIGHT) {
                 if (localX <= r.x + TOGGLE_WIDTH) {
                     return {box, zone: 'toggle'};
@@ -427,7 +498,7 @@ var BoxLayer = class {
         }
         if (hit.zone === 'header') {
             const [, type] = [event, event.get_event_type()];
-            if (type === Gdk.EventType.DOUBLE_BUTTON_PRESS) {
+            if (type === Gdk.EventType.DOUBLE_BUTTON_PRESS && !BoxStore.esWidget(hit.box)) {
                 this.toggleCollapsed(hit.box);
                 return true;
             }
@@ -488,6 +559,9 @@ var BoxLayer = class {
                 this._store.updateBox(hit.box.id, {gloss: nuevo});
                 this._grid.queue_draw();
             }
+            return true;
+        }
+        if (BoxStore.esWidget(hit.box)) {
             return true;
         }
         if (hit.zone === 'header' || hit.zone === 'toggle') {
@@ -626,6 +700,11 @@ var BoxLayer = class {
             if (kind === 'move' && destino.monitorIndex !== box.monitor) {
                 props.monitor = destino.monitorIndex;
             }
+            if (kind === 'resize') {
+                // Redimensionar a mano fija el tamaño: a partir de ahora esta
+                // caja no crece sola. Se vuelve atras desde su menu.
+                props.tamanoManual = true;
+            }
             this._store.updateBox(box.id, props);
             // Sin esto un corte de corriente en los 400 ms siguientes se lleva
             // por delante el movimiento recien hecho.
@@ -643,6 +722,9 @@ var BoxLayer = class {
     }
 
     toggleCollapsed(box) {
+        if (BoxStore.esWidget(box)) {
+            return;
+        }
         this._store.updateBox(box.id, {plegada: !box.plegada});
         this._desktopManager.relayoutForBoxes();
     }
@@ -725,6 +807,16 @@ var BoxLayer = class {
             cr.fill();
         }
 
+        if (BoxStore.esWidget(box)) {
+            this._drawBorde(cr, box, r, alpha);
+            this._drawWidget(cr, box, r, alpha);
+            if (!box.bloqueada) {
+                this._drawGrip(cr, r, alpha);
+            }
+            cr.restore();
+            return;
+        }
+
         // cabecera
         cr.save();
         this._roundedRect(cr, r.x, r.y, r.width, r.height, CORNER_RADIUS);
@@ -738,7 +830,21 @@ var BoxLayer = class {
         cr.fill();
         cr.restore();
 
-        // borde (mas vivo y grueso si es el destino de un arrastre)
+        this._drawBorde(cr, box, r, alpha);
+
+        this._drawToggle(cr, box, r, alpha);
+        this._drawTitle(cr, box, r, alpha);
+        if (!box.plegada) {
+            this._drawScrollBar(cr, box, alpha);
+            this._drawGrip(cr, r, alpha);
+        }
+        cr.restore();
+    }
+
+    /* Borde del cristal, mas vivo y grueso si es el destino de un arrastre. */
+    _drawBorde(cr, box, r, alpha) {
+        const acento = this._acento(box);
+        const gloss = this._gloss(box);
         const esDestino = this._dropTargetId === box.id;
         if (esDestino) {
             this._roundedRect(cr, r.x, r.y, r.width, r.height, CORNER_RADIUS);
@@ -758,14 +864,231 @@ var BoxLayer = class {
             cr.setLineWidth(1);
         }
         cr.stroke();
+    }
 
-        this._drawToggle(cr, box, r, alpha);
-        this._drawTitle(cr, box, r, alpha);
-        if (!box.plegada) {
-            this._drawScrollBar(cr, box, alpha);
-            this._drawGrip(cr, r, alpha);
+    /* --------------------------- widgets -------------------------------- */
+
+    _drawWidget(cr, box, r, alpha) {
+        if (box.tipo === 'reloj') {
+            this._drawReloj(cr, box, r, alpha);
+        } else if (box.tipo === 'clima') {
+            this._drawClima(cr, box, r, alpha);
         }
+    }
+
+    /* Tamaños en pixeles, no en puntos: el widget se mide contra su caja. */
+    _layoutPx(cr, texto, familia, px) {
+        const fd = Pango.FontDescription.from_string(familia);
+        fd.set_absolute_size(Math.max(7, px) * Pango.SCALE);
+        const layout = PangoCairo.create_layout(cr);
+        layout.set_font_description(fd);
+        layout.set_text(texto, -1);
+        const [, logical] = layout.get_pixel_extents();
+        return {layout, width: logical.width, height: logical.height, px};
+    }
+
+    /* Lo mismo, encogiendo la letra hasta que el texto quepa a lo ancho. Por
+     * debajo de minPx no se encoge mas: se corta con puntos suspensivos, que
+     * se lee mejor que una linea entera de letra microscopica.
+     */
+    _layoutAjustado(cr, texto, familia, px, maxWidth, minPx = 0) {
+        let medida = this._layoutPx(cr, texto, familia, px);
+        if (medida.width > maxWidth && medida.width > 0 && maxWidth > 0) {
+            const encogido = Math.floor(px * maxWidth / medida.width);
+            medida = this._layoutPx(cr, texto, familia, Math.max(minPx, encogido));
+            if (medida.width > maxWidth) {
+                medida.layout.set_width(Math.floor(maxWidth) * Pango.SCALE);
+                medida.layout.set_ellipsize(Pango.EllipsizeMode.END);
+                const [, logical] = medida.layout.get_pixel_extents();
+                medida.width = Math.min(logical.width, maxWidth);
+                medida.height = logical.height;
+            }
+        }
+        return medida;
+    }
+
+    /* Texto con contorno oscuro: legible sobre cualquier fondo de pantalla. */
+    _pintarTexto(cr, medida, x, y, alpha, opacidad = 0.95) {
+        cr.save();
+        cr.moveTo(x, y);
+        cr.setSourceRGBA(0, 0, 0, 0.5 * alpha);
+        PangoCairo.layout_path(cr, medida.layout);
+        cr.setLineWidth(Math.max(2, medida.px * 0.045));
+        cr.stroke();
+        cr.moveTo(x, y);
+        cr.setSourceRGBA(1, 1, 1, opacidad * alpha);
+        PangoCairo.show_layout(cr, medida.layout);
         cr.restore();
+    }
+
+    _nombreDia(fecha) {
+        const dias = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+        return dias[(fecha.get_day_of_week() - 1) % 7];
+    }
+
+    _nombreMes(fecha) {
+        const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
+            'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        return meses[fecha.get_month() - 1];
+    }
+
+    /* En español y sin depender del locale del proceso. */
+    _fechaLarga(fecha, corta) {
+        const dia = this._nombreDia(fecha);
+        const mes = this._nombreMes(fecha);
+        return corta
+            ? `${dia.slice(0, 3)} ${fecha.get_day_of_month()} ${mes.slice(0, 3)}`
+            : `${dia} ${fecha.get_day_of_month()} de ${mes}`;
+    }
+
+    _drawReloj(cr, box, r, alpha) {
+        const conf = box.conf || {};
+        const pad = Math.max(6, Math.min(20, Math.floor(Math.min(r.width, r.height) * 0.08)));
+        const maxW = r.width - pad * 2;
+        const alto = r.height - pad * 2;
+        if (maxW < 30 || alto < 20) {
+            return;
+        }
+        const ahora = GLib.DateTime.new_now_local();
+        const dosDigitos = n => (n < 10 ? `0${n}` : String(n));
+        const h24 = ahora.get_hour();
+        const h = conf.formato24 ? dosDigitos(h24) : String(h24 % 12 === 0 ? 12 : h24 % 12);
+        let horaTxt = `${h}:${dosDigitos(ahora.get_minute())}`;
+        if (conf.segundos) {
+            horaTxt += `:${dosDigitos(ahora.get_second())}`;
+        }
+        const sufijo = conf.formato24 ? null : (h24 < 12 ? 'a.m.' : 'p.m.');
+        // La fecha solo cabe si la caja tiene algo de alto: en una tira de una
+        // fila manda la hora y la fecha se calla.
+        const conFecha = conf.fecha && alto >= 54;
+
+        let px = Math.min(alto * (conFecha ? 0.60 : 0.80), maxW * 0.46);
+        const hora = this._layoutAjustado(cr, horaTxt, 'Sans Light', px,
+            maxW * (sufijo ? 0.84 : 1));
+        const suf = sufijo
+            ? this._layoutPx(cr, sufijo, 'Sans', Math.max(9, hora.px * 0.24))
+            : null;
+        const hueco = suf ? Math.max(4, hora.px * 0.08) : 0;
+        const anchoHora = hora.width + hueco + (suf ? suf.width : 0);
+
+        const fecha = conFecha
+            ? this._layoutAjustado(cr, this._fechaLarga(ahora, maxW < 230),
+                'Sans', Math.max(11, hora.px * 0.20), maxW, 10)
+            : null;
+        const separacion = fecha ? Math.max(2, hora.px * 0.04) : 0;
+        const total = hora.height + separacion + (fecha ? fecha.height : 0);
+
+        const y = r.y + Math.floor((r.height - total) / 2);
+        const x = r.x + Math.floor((r.width - anchoHora) / 2);
+        this._pintarTexto(cr, hora, x, y, alpha);
+        if (suf) {
+            // El sufijo se apoya en la linea de base de la hora.
+            this._pintarTexto(cr, suf, x + hora.width + hueco,
+                y + hora.height - suf.height * 1.15, alpha, 0.8);
+        }
+        if (fecha) {
+            this._pintarTexto(cr, fecha,
+                r.x + Math.floor((r.width - fecha.width) / 2),
+                y + hora.height + separacion, alpha, 0.72);
+        }
+    }
+
+    _drawClima(cr, box, r, alpha) {
+        const conf = box.conf || {};
+        const pad = Math.max(8, Math.min(18, Math.floor(Math.min(r.width, r.height) * 0.07)));
+        const maxW = r.width - pad * 2;
+        const alto = r.height - pad * 2;
+        if (maxW < 30 || alto < 20) {
+            return;
+        }
+        const dato = conf.ultimo;
+        if (!conf.lat || !conf.lon) {
+            const aviso = this._layoutAjustado(cr, 'Elige tu ciudad', 'Sans', Math.min(alto * 0.26, 20), maxW);
+            const pista = this._layoutAjustado(cr, 'clic derecho en el widget', 'Sans',
+                Math.min(alto * 0.18, 13), maxW);
+            const total = aviso.height + 6 + pista.height;
+            const y = r.y + Math.floor((r.height - total) / 2);
+            this._pintarTexto(cr, aviso, r.x + (r.width - aviso.width) / 2, y, alpha, 0.85);
+            this._pintarTexto(cr, pista, r.x + (r.width - pista.width) / 2,
+                y + aviso.height + 6, alpha, 0.6);
+            return;
+        }
+        if (!dato) {
+            const aviso = this._layoutAjustado(cr, 'Consultando...', 'Sans',
+                Math.min(alto * 0.24, 18), maxW);
+            this._pintarTexto(cr, aviso, r.x + (r.width - aviso.width) / 2,
+                r.y + (r.height - aviso.height) / 2, alpha, 0.7);
+            return;
+        }
+
+        const aLaUnidad = c => conf.unidad === 'f' ? c * 9 / 5 + 32 : c;
+        const grados = valor => `${Math.round(aLaUnidad(valor))}\u00b0`;
+
+        // Fila principal: simbolo y temperatura. Si la caja es estrecha se
+        // apilan en vez de encoger la cifra hasta no verse.
+        let px = Math.min(alto * 0.42, maxW * 0.44);
+        let temp = this._layoutAjustado(cr, grados(dato.temp), 'Sans Light', px, maxW);
+        let icono = this._layoutPx(cr, dato.icono || '\u2601', 'Sans', temp.px * 0.62);
+        const hueco = Math.max(5, temp.px * 0.10);
+        const apilado = icono.width + hueco + temp.width > maxW;
+        if (apilado) {
+            px = Math.min(alto * 0.30, maxW * 0.62);
+            temp = this._layoutAjustado(cr, grados(dato.temp), 'Sans Light', px, maxW);
+            icono = this._layoutPx(cr, dato.icono || '\u2601', 'Sans', Math.min(temp.px, maxW * 0.55));
+        }
+        const anchoFila = apilado
+            ? Math.max(icono.width, temp.width)
+            : icono.width + hueco + temp.width;
+        const altoFila = apilado
+            ? icono.height + temp.height
+            : Math.max(icono.height, temp.height);
+
+        // De menos a mas prescindible: la ultima en caerse es la descripcion.
+        const candidatas = [];
+        if (dato.texto) {
+            candidatas.push([dato.texto, 0.82]);
+        }
+        if (dato.min !== undefined && dato.min !== null && dato.max !== undefined && dato.max !== null) {
+            candidatas.push([`\u2191${grados(dato.max)}  \u2193${grados(dato.min)}`, 0.7]);
+        }
+        if (conf.lugar) {
+            candidatas.push([conf.lugar, 0.6]);
+        }
+        const pxLinea = Math.max(10, Math.min(temp.px * 0.30, alto * 0.14));
+        const medidas = [];
+        let disponible = alto - altoFila;
+        for (let [texto, opacidad] of candidatas) {
+            const medida = this._layoutAjustado(cr, texto, 'Sans', pxLinea, maxW, 10);
+            if (medida.height + 2 > disponible) {
+                break;
+            }
+            disponible -= medida.height + 2;
+            medidas.push([medida, opacidad]);
+        }
+        const altoLineas = medidas.reduce((suma, [m]) => suma + m.height + 2, 0);
+
+        let y = r.y + Math.floor((r.height - altoFila - altoLineas) / 2);
+        if (apilado) {
+            this._pintarTexto(cr, icono, r.x + Math.floor((r.width - icono.width) / 2), y, alpha);
+            this._pintarTexto(cr, temp, r.x + Math.floor((r.width - temp.width) / 2),
+                y + icono.height, alpha);
+        } else {
+            const x = r.x + Math.floor((r.width - anchoFila) / 2);
+            this._pintarTexto(cr, icono, x, y + (temp.height - icono.height) / 2, alpha);
+            this._pintarTexto(cr, temp, x + icono.width + hueco, y, alpha);
+        }
+        y += altoFila;
+        for (let [medida, opacidad] of medidas) {
+            this._pintarTexto(cr, medida, r.x + Math.floor((r.width - medida.width) / 2),
+                y, alpha, opacidad);
+            y += medida.height + 2;
+        }
+        const viejo = dato.caducado ||
+            (dato.ts && Math.floor(Date.now() / 1000) - dato.ts > CLIMA_CADUCA);
+        if (viejo) {
+            const sello = this._layoutPx(cr, 'sin conexión', 'Sans', 10);
+            this._pintarTexto(cr, sello, r.x + r.width - sello.width - 8, r.y + 5, alpha, 0.55);
+        }
     }
 
     _drawToggle(cr, box, r, alpha) {
@@ -868,18 +1191,8 @@ var BoxLayer = class {
 
     /* ------------------------------- menus ------------------------------ */
 
-    showBoxMenu(box, event) {
-        const menu = new Gtk.Menu();
-        const add = (label, callback) => {
-            const item = new Gtk.MenuItem({label});
-            item.connect('activate', callback);
-            menu.add(item);
-            return item;
-        };
-        add(box.plegada ? 'Desplegar' : 'Plegar', () => this.toggleCollapsed(box));
-        add('Renombrar caja...', () => this._askName(box));
-        add('Reglas de clasificacion...', () => this._askRules(box));
-
+    /* Los trozos de menu que comparten cajas y widgets. */
+    _menuColor(box) {
         const colorItem = new Gtk.MenuItem({label: 'Color'});
         const colorMenu = new Gtk.Menu();
         let grupo = null;
@@ -901,7 +1214,150 @@ var BoxLayer = class {
             colorMenu.add(opcion);
         }
         colorItem.set_submenu(colorMenu);
-        menu.add(colorItem);
+        return colorItem;
+    }
+
+    _menuBrillo(box) {
+        const brillos = [
+            ['Cristal', 0.1],
+            ['Suave', 0.3],
+            ['Medio', 0.5],
+            ['Oscuro', 0.7],
+            ['Solido', 0.9],
+        ];
+        const brilloItem = new Gtk.MenuItem({label: 'Brillo del cristal'});
+        const brilloMenu = new Gtk.Menu();
+        let grupoBrillo = null;
+        for (let [etiqueta, valor] of brillos) {
+            const opcion = new Gtk.RadioMenuItem({label: etiqueta});
+            if (grupoBrillo) {
+                opcion.join_group(grupoBrillo);
+            } else {
+                grupoBrillo = opcion;
+            }
+            opcion.set_active(Math.abs((box.gloss === undefined ? 0.5 : box.gloss) - valor) < 0.05);
+            opcion.connect('toggled', item => {
+                if (!item.get_active()) {
+                    return;
+                }
+                this._store.updateBox(box.id, {gloss: valor});
+                this._grid.queue_draw();
+            });
+            brilloMenu.add(opcion);
+        }
+        brilloItem.set_submenu(brilloMenu);
+        return brilloItem;
+    }
+
+    _menuFijar(box) {
+        const fijar = new Gtk.CheckMenuItem({label: 'Fijar (no mover ni redimensionar)'});
+        fijar.set_active(!!box.bloqueada);
+        fijar.connect('toggled', item => {
+            this._store.updateBox(box.id, {bloqueada: item.get_active()});
+            this._grid.queue_draw();
+        });
+        return fijar;
+    }
+
+    /* Arrastrar entre pantallas funciona, pero con dos monitores de 1920 es
+     * un viaje largo: desde el menu es un clic. Null si solo hay una.
+     */
+    _menuPantallas(box) {
+        const pantallas = (this._desktopManager && this._desktopManager.monitorIndexes) || [];
+        if (pantallas.length < 2) {
+            return null;
+        }
+        const pantallaItem = new Gtk.MenuItem({label: 'Llevar a la pantalla'});
+        const pantallaMenu = new Gtk.Menu();
+        for (let indice of pantallas) {
+            const actual = indice === box.monitor;
+            const opcion = new Gtk.MenuItem({
+                label: `Pantalla ${indice + 1}${actual ? ' (esta)' : ''}`,
+            });
+            opcion.set_sensitive(!actual);
+            opcion.connect('activate', () => {
+                this._desktopManager.moveBoxToMonitor(box.id, indice);
+            });
+            pantallaMenu.add(opcion);
+        }
+        pantallaItem.set_submenu(pantallaMenu);
+        return pantallaItem;
+    }
+
+    /* Menu del reloj y del clima. No comparte nada con el de las cajas salvo
+     * color, brillo, fijar y pantalla: un widget no tiene iconos que ordenar.
+     */
+    showWidgetMenu(box, event, anclaje = null) {
+        const menu = new Gtk.Menu();
+        const add = (label, callback) => {
+            const item = new Gtk.MenuItem({label});
+            item.connect('activate', callback);
+            menu.add(item);
+            return item;
+        };
+        const check = (label, activo, callback) => {
+            const item = new Gtk.CheckMenuItem({label});
+            item.set_active(!!activo);
+            item.connect('toggled', i => callback(i.get_active()));
+            menu.add(item);
+            return item;
+        };
+        const conf = box.conf || {};
+        const guardar = props => {
+            this._store.updateBox(box.id, {conf: props});
+            this._armarTick();
+            this._grid.queue_draw();
+        };
+
+        if (box.tipo === 'reloj') {
+            check('Reloj de 24 horas', conf.formato24, valor => guardar({formato24: valor}));
+            check('Mostrar los segundos', conf.segundos, valor => guardar({segundos: valor}));
+            check('Mostrar la fecha', conf.fecha, valor => guardar({fecha: valor}));
+        } else if (box.tipo === 'clima') {
+            add('Elegir ciudad...', () => this._askCiudad(box));
+            check('Grados Fahrenheit', conf.unidad === 'f',
+                valor => guardar({unidad: valor ? 'f' : 'c'}));
+            const actualizar = add('Actualizar ahora', () => {
+                this._desktopManager.actualizarClima(box.id);
+            });
+            actualizar.set_sensitive(!!(conf.lat && conf.lon));
+        }
+
+        menu.add(new Gtk.SeparatorMenuItem());
+        menu.add(this._menuColor(box));
+        menu.add(this._menuBrillo(box));
+        menu.add(this._menuFijar(box));
+        const pantallaItem = this._menuPantallas(box);
+        if (pantallaItem) {
+            menu.add(pantallaItem);
+        }
+        menu.add(new Gtk.SeparatorMenuItem());
+        add('Eliminar widget', () => {
+            this._store.removeBox(box.id);
+            this._armarTick();
+            this._desktopManager.relayoutForBoxes();
+        });
+        menu.show_all();
+        this._abrirMenu(menu, event, anclaje);
+    }
+
+    showBoxMenu(box, event, anclaje = null) {
+        if (BoxStore.esWidget(box)) {
+            this.showWidgetMenu(box, event, anclaje);
+            return;
+        }
+        const menu = new Gtk.Menu();
+        const add = (label, callback) => {
+            const item = new Gtk.MenuItem({label});
+            item.connect('activate', callback);
+            menu.add(item);
+            return item;
+        };
+        add(box.plegada ? 'Desplegar' : 'Plegar', () => this.toggleCollapsed(box));
+        add('Renombrar caja...', () => this._askName(box));
+        add('Reglas de clasificacion...', () => this._askRules(box));
+
+        menu.add(this._menuColor(box));
 
         const ordenes = [
             ['Manual', null],
@@ -933,35 +1389,7 @@ var BoxLayer = class {
         ordenItem.set_submenu(ordenMenu);
         menu.add(ordenItem);
 
-        const brillos = [
-            ['Cristal', 0.1],
-            ['Suave', 0.3],
-            ['Medio', 0.5],
-            ['Oscuro', 0.7],
-            ['Solido', 0.9],
-        ];
-        const brilloItem = new Gtk.MenuItem({label: 'Brillo del cristal'});
-        const brilloMenu = new Gtk.Menu();
-        let grupoBrillo = null;
-        for (let [etiqueta, valor] of brillos) {
-            const opcion = new Gtk.RadioMenuItem({label: etiqueta});
-            if (grupoBrillo) {
-                opcion.join_group(grupoBrillo);
-            } else {
-                grupoBrillo = opcion;
-            }
-            opcion.set_active(Math.abs((box.gloss === undefined ? 0.5 : box.gloss) - valor) < 0.05);
-            opcion.connect('toggled', item => {
-                if (!item.get_active()) {
-                    return;
-                }
-                this._store.updateBox(box.id, {gloss: valor});
-                this._grid.queue_draw();
-            });
-            brilloMenu.add(opcion);
-        }
-        brilloItem.set_submenu(brilloMenu);
-        menu.add(brilloItem);
+        menu.add(this._menuBrillo(box));
 
         const tamanos = [
             ['Como el escritorio', null],
@@ -995,32 +1423,20 @@ var BoxLayer = class {
 
         add('Emoji de la caja...', () => this._askEmoji(box));
 
-        const fijar = new Gtk.CheckMenuItem({label: 'Fijar (no mover ni redimensionar)'});
-        fijar.set_active(!!box.bloqueada);
-        fijar.connect('toggled', item => {
-            this._store.updateBox(box.id, {bloqueada: item.get_active()});
-            this._grid.queue_draw();
+        menu.add(this._menuFijar(box));
+
+        const crecer = new Gtk.CheckMenuItem({label: 'Crecer sola con los iconos'});
+        crecer.set_active(!box.tamanoManual);
+        crecer.connect('toggled', item => {
+            this._store.updateBox(box.id, {tamanoManual: !item.get_active()});
+            this._desktopManager.relayoutForBoxes();
         });
-        menu.add(fijar);
+        menu.add(crecer);
 
         // Arrastrar entre pantallas funciona, pero con dos monitores de 1920
         // es un viaje largo: desde el menu es un clic.
-        const pantallas = (this._desktopManager && this._desktopManager.monitorIndexes) || [];
-        if (pantallas.length > 1) {
-            const pantallaItem = new Gtk.MenuItem({label: 'Llevar a la pantalla'});
-            const pantallaMenu = new Gtk.Menu();
-            for (let indice of pantallas) {
-                const actual = indice === box.monitor;
-                const opcion = new Gtk.MenuItem({
-                    label: `Pantalla ${indice + 1}${actual ? ' (esta)' : ''}`,
-                });
-                opcion.set_sensitive(!actual);
-                opcion.connect('activate', () => {
-                    this._desktopManager.moveBoxToMonitor(box.id, indice);
-                });
-                pantallaMenu.add(opcion);
-            }
-            pantallaItem.set_submenu(pantallaMenu);
+        const pantallaItem = this._menuPantallas(box);
+        if (pantallaItem) {
             menu.add(pantallaItem);
         }
 
@@ -1033,6 +1449,18 @@ var BoxLayer = class {
             this._desktopManager.relayoutForBoxes();
         });
         menu.show_all();
+        this._abrirMenu(menu, event, anclaje);
+    }
+
+    /* En el escritorio el menu sale bajo el puntero; invocado desde un boton
+     * de la ventana de la aplicacion, bajo el boton.
+     */
+    _abrirMenu(menu, event, anclaje) {
+        if (anclaje) {
+            menu.attach_to_widget(anclaje, null);
+            menu.popup_at_widget(anclaje, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, null);
+            return;
+        }
         menu.attach_to_widget(this._grid.window, null);
         menu.popup_at_pointer(event);
     }
@@ -1042,7 +1470,10 @@ var BoxLayer = class {
             title,
             modal: true,
             use_header_bar: true,
-            transient_for: this._grid.window,
+            // Si la ventana de la aplicacion esta abierta, el dialogo es suyo:
+            // puesto sobre el escritorio quedaria detras y pareceria colgado.
+            transient_for: (this._desktopManager && this._desktopManager.ventanaApp) ||
+                this._grid.window,
         });
         dialog.add_button('Cancelar', Gtk.ResponseType.CANCEL);
         const okButton = dialog.add_button('Guardar', Gtk.ResponseType.OK);
@@ -1064,6 +1495,114 @@ var BoxLayer = class {
                 const nombre = entry.get_text().trim();
                 this._store.updateBox(box.id, {nombre: nombre || 'Caja'});
                 this._grid.queue_draw();
+            }
+            self.destroy();
+        });
+    }
+
+    /* Buscador de ciudad del widget de clima. Escribes, pulsas Buscar y
+     * eliges de la lista: lo que se guarda es la coordenada, no el nombre.
+     */
+    _askCiudad(box) {
+        const conf = box.conf || {};
+        const caja = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
+        const ayuda = new Gtk.Label({
+            label: 'Escribe tu ciudad y elige de la lista. Se consulta\n' +
+                   'open-meteo.com, que no pide cuenta ni clave: solo\n' +
+                   'viaja el nombre que escribas y luego la coordenada.',
+            xalign: 0,
+            wrap: true,
+        });
+        ayuda.get_style_context().add_class('dim-label');
+
+        const fila = new Gtk.Box({orientation: Gtk.Orientation.HORIZONTAL, spacing: 6});
+        const entry = new Gtk.Entry({
+            text: conf.lugar || '',
+            activates_default: false,
+            width_chars: 24,
+            placeholder_text: 'Santiago, Valparaiso, Madrid...',
+        });
+        const boton = new Gtk.Button({label: 'Buscar'});
+        fila.pack_start(entry, true, true, 0);
+        fila.pack_start(boton, false, false, 0);
+
+        const lista = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.SINGLE});
+        const scroll = new Gtk.ScrolledWindow({min_content_height: 170});
+        scroll.add(lista);
+        const estado = new Gtk.Label({label: '', xalign: 0, wrap: true});
+        estado.get_style_context().add_class('dim-label');
+
+        caja.add(ayuda);
+        caja.add(fila);
+        caja.add(scroll);
+        caja.add(estado);
+
+        let elegida = conf.lat && conf.lon
+            ? {nombre: conf.lugar, lat: conf.lat, lon: conf.lon}
+            : null;
+
+        const buscar = () => {
+            const texto = entry.get_text();
+            estado.set_label('Buscando...');
+            for (let hijo of lista.get_children()) {
+                lista.remove(hijo);
+            }
+            this._desktopManager.clima.buscarCiudad(texto, (error, resultados) => {
+                if (error) {
+                    estado.set_label(`No se pudo buscar: ${error}`);
+                    return;
+                }
+                if (!resultados.length) {
+                    estado.set_label('Ninguna ciudad con ese nombre.');
+                    return;
+                }
+                estado.set_label('Elige una y pulsa Guardar.');
+                for (let r of resultados) {
+                    // Sin recortar, un "Region Metropolitana de..." se sale
+                    // del dialogo en vez de ensancharlo.
+                    const etiqueta = new Gtk.Label({
+                        label: r.detalle ? `${r.nombre}  —  ${r.detalle}` : r.nombre,
+                        xalign: 0,
+                        margin: 6,
+                        ellipsize: Pango.EllipsizeMode.END,
+                        max_width_chars: 42,
+                    });
+                    const filaLista = new Gtk.ListBoxRow();
+                    filaLista.add(etiqueta);
+                    filaLista.ciudad = r;
+                    lista.add(filaLista);
+                }
+                lista.show_all();
+                const primera = lista.get_row_at_index(0);
+                if (primera) {
+                    lista.select_row(primera);
+                }
+            });
+        };
+        boton.connect('clicked', buscar);
+        entry.connect('activate', buscar);
+        lista.connect('row-activated', (self, fila2) => {
+            elegida = fila2.ciudad;
+        });
+
+        const dialog = this._dialog('Ciudad del widget de clima', caja);
+        dialog.connect('response', (self, response) => {
+            if (response === Gtk.ResponseType.OK) {
+                const fila2 = lista.get_selected_row();
+                if (fila2 && fila2.ciudad) {
+                    elegida = fila2.ciudad;
+                }
+                if (elegida && Number.isFinite(elegida.lat)) {
+                    this._store.updateBox(box.id, {conf: {
+                        lugar: elegida.nombre,
+                        lat: elegida.lat,
+                        lon: elegida.lon,
+                        ultimo: null,
+                    }});
+                    this._store.flush();
+                    this._grid.queue_draw();
+                    this._desktopManager.actualizarClima(box.id);
+                }
             }
             self.destroy();
         });
