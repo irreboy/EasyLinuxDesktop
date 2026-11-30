@@ -2,9 +2,9 @@
 
 Organizador de escritorio para Zorin OS / Ubuntu con GNOME, al estilo de
 iTop Easy Desktop o Fences: los iconos viven dentro de **cajas** con titulo,
-plegables, que se llenan solas segun reglas. Ademas trae **widgets** de reloj
-y de clima, un **gestor de fondos de pantalla** con rotacion automatica, y una
-**aplicacion propia** desde la que se ve y se configura todo.
+plegables, que se llenan solas segun reglas. Ademas trae **widgets** de reloj,
+clima y pizarra de notas, un **gestor de fondos de pantalla** con rotacion
+automatica, y una **aplicacion propia** desde la que se ve y se configura todo.
 
 Es un fork de `zorin-desktop-icons` (a su vez fork de Desktop Icons NG), asi
 que hereda el arrastre, las miniaturas, los menus de archivo y —lo importante
@@ -113,15 +113,15 @@ descolocarla sin querer. Se sigue pudiendo plegar y usar su menu.
 *Crecer sola con los iconos* decide si la caja se agranda cuando no caben los
 suyos. Se desmarca sola la primera vez que la redimensionas a mano.
 
-### Widgets: reloj y clima
+### Widgets: reloj, clima y pizarra
 
-*Nuevo widget aqui* en el menu del escritorio pone un **reloj** o el **clima**.
-Un widget es una caja mas en todo lo que importa —ocupa celdas del grid, se
-mueve, se redimensiona, se le pone color y brillo del cristal, se fija, se
-lleva a la otra pantalla y se guarda en el mismo JSON— con dos diferencias:
-no lleva cabecera (se arrastra desde cualquier punto y el clic derecho abre su
-menu ahi mismo) y **no admite iconos dentro**: soltarle uno encima es como
-soltarlo en el fondo.
+*Nuevo widget aqui* en el menu del escritorio pone un **reloj**, el **clima** o
+una **pizarra de notas**. Un widget es una caja mas en todo lo que importa
+—ocupa celdas del grid, se mueve, se redimensiona, se le pone color y brillo
+del cristal, se fija, se lleva a la otra pantalla y se guarda en el mismo
+JSON— con dos diferencias: no lleva cabecera y **no admite iconos dentro**.
+En reloj y clima se arrastra desde cualquier punto; en la pizarra, desde el
+fondo que queda libre entre las notas.
 
 El **reloj** se dibuja con la letra mas grande que quepa en su caja, con la
 fecha debajo en español. En su menu: 24 horas o 12, mostrar los segundos y
@@ -141,6 +141,14 @@ pide cuenta ni clave**. Se consulta al entrar y cada media hora; lo unico que
 viaja es la coordenada que elegiste (y el nombre que escribas al buscar la
 ciudad). Sin red se sigue viendo la ultima lectura buena, y pasadas dos horas
 se marca *sin conexion* en una esquina.
+
+La **pizarra** simula un tablero de corcho, una pizarra oscura, un tablero
+blanco o cristal. Doble clic en el fondo crea una nota; doble clic en una nota
+la edita; se arrastra para moverla dentro del tablero y su menu permite cambiar
+el color, marcarla como completada, duplicarla o eliminarla. Las posiciones y
+tamaños se guardan normalizados, asi que la composicion sobrevive al
+redimensionar el widget. El menu de la pizarra tambien puede borrar de una vez
+las notas completadas.
 
 ### Fondos de pantalla
 
@@ -264,8 +272,8 @@ Se puede editar a mano:
 `col`/`row`/`cols`/`rows` van en celdas del grid de iconos, no en pixeles, y
 `monitor` es el indice del monitor: cada pantalla tiene sus propias cajas.
 
-Un widget es una caja con `tipo` (`reloj` o `clima`, frente al `iconos` por
-defecto) y sus ajustes propios en `conf`:
+Un widget es una caja con `tipo` (`reloj`, `clima` o `pizarra`, frente al
+`iconos` por defecto) y sus ajustes propios en `conf`:
 
 ```json
 {"id": "w1", "nombre": "Reloj", "tipo": "reloj", "monitor": 0,
@@ -275,6 +283,14 @@ defecto) y sus ajustes propios en `conf`:
 {"id": "w2", "nombre": "Clima", "tipo": "clima", "monitor": 0,
  "col": 14, "row": 0, "cols": 2, "rows": 2,
  "conf": {"lugar": "Santiago", "lat": -33.45, "lon": -70.66, "unidad": "c"}}
+
+{"id": "w3", "nombre": "Pizarra", "tipo": "pizarra", "monitor": 0,
+ "col": 8, "row": 2, "cols": 5, "rows": 4,
+ "conf": {"fondo": "corcho", "notas": [
+   {"id": "n1", "texto": "Revisar respaldos", "x": 0.08, "y": 0.1,
+    "w": 0.28, "h": 0.24, "color": "amarillo", "rotacion": -1,
+    "completada": false}
+ ]}}
 ```
 
 Lo de los fondos va aparte, en `~/.config/cajas-escritorio/fondos.json`:

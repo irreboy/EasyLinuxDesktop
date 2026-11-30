@@ -31,7 +31,9 @@ var MIN_COLS = 1;
 var MIN_ROWS = 1;
 
 var TIPO_ICONOS = 'iconos';
-var TIPOS = [TIPO_ICONOS, 'reloj', 'clima'];
+var TIPOS = [TIPO_ICONOS, 'reloj', 'clima', 'pizarra'];
+const FONDOS_PIZARRA = ['corcho', 'oscura', 'blanco', 'cristal'];
+const COLORES_NOTA = ['amarillo', 'rosa', 'azul', 'verde', 'blanco'];
 
 /* Un widget ocupa celdas y se mueve como una caja, pero no recibe iconos. */
 function esWidget(box) {
@@ -136,6 +138,32 @@ var BoxStore = class {
                 /* Ultima lectura buena: el widget tiene algo que pintar al
                  * iniciar sesion, antes de que llegue la primera consulta. */
                 ultimo: c.ultimo && typeof c.ultimo === 'object' ? c.ultimo : null,
+            };
+        }
+        if (tipo === 'pizarra') {
+            const numero = (valor, porDefecto, min, max) => {
+                const n = parseFloat(valor);
+                return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : porDefecto;
+            };
+            const notas = Array.isArray(c.notas) ? c.notas.slice(0, 100).map((nota, indice) => {
+                const n = nota && typeof nota === 'object' ? nota : {};
+                return {
+                    id: n.id ? String(n.id).slice(0, 80) : `n${indice + 1}`,
+                    texto: n.texto === undefined || n.texto === null
+                        ? ''
+                        : String(n.texto).trim().slice(0, 2000),
+                    x: numero(n.x, 0.08, 0, 1),
+                    y: numero(n.y, 0.10, 0, 1),
+                    w: numero(n.w, 0.28, 0.12, 0.8),
+                    h: numero(n.h, 0.24, 0.12, 0.8),
+                    color: COLORES_NOTA.includes(n.color) ? n.color : 'amarillo',
+                    rotacion: numero(n.rotacion, 0, -3, 3),
+                    completada: !!n.completada,
+                };
+            }) : [];
+            return {
+                fondo: FONDOS_PIZARRA.includes(c.fondo) ? c.fondo : 'corcho',
+                notas,
             };
         }
         return {};

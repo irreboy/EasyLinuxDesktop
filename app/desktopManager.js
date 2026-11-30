@@ -1259,6 +1259,7 @@ var DesktopManager = class {
         for (let [etiqueta, tipo, cols, rows] of [
             ['Reloj', 'reloj', 4, 2],
             ['Clima', 'clima', 2, 2],
+            ['Pizarra de notas', 'pizarra', 5, 4],
         ]) {
             const opcion = new Gtk.MenuItem({label: etiqueta});
             opcion.connect('activate', () => this.createWidgetAtClick(tipo, cols, rows));
@@ -2146,10 +2147,11 @@ var DesktopManager = class {
     }
 
     /* Los widgets nacen con su tamaño tipico: el reloj apaisado, el clima
-     * cuadrado. Desde ahi se redimensionan como cualquier caja.
+     * cuadrado y la pizarra con espacio para varias notas. Desde ahi se
+     * redimensionan como cualquier caja.
      */
     _propsWidget(tipo) {
-        const nombres = {reloj: 'Reloj', clima: 'Clima'};
+        const nombres = {reloj: 'Reloj', clima: 'Clima', pizarra: 'Pizarra'};
         return {
             nombre: nombres[tipo] || 'Widget',
             tipo,

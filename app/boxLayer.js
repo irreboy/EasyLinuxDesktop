@@ -208,6 +208,86 @@ var BoxLayer = class {
         };
     }
 
+    noteRect(box, note) {
+        const r = this.rectFor(box);
+        const pad = Math.max(8, Math.min(18, Math.floor(Math.min(r.width, r.height) * 0.04)));
+        const width = Math.max(24, (r.width - pad * 2) * note.w);
+        const height = Math.max(24, (r.height - pad * 2) * note.h);
+        const disponibleX = Math.max(0, r.width - pad * 2 - width);
+        const disponibleY = Math.max(0, r.height - pad * 2 - height);
+        return {
+            x: r.x + pad + disponibleX * note.x,
+            y: r.y + pad + disponibleY * note.y,
+            width,
+            height,
+        };
+    }
+
+    addNote(box, texto, x = 0.08, y = 0.10) {
+        const notas = ((box.conf && box.conf.notas) || []).slice();
+        const note = {
+            id: `n${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`,
+            texto,
+            x,
+            y,
+            w: 0.28,
+            h: 0.24,
+            color: 'amarillo',
+            rotacion: 0,
+            completada: false,
+        };
+        notas.push(note);
+        this._store.updateBox(box.id, {conf: {notas}});
+        this._grid.queue_draw();
+        return box.conf.notas.find(n => n.id === note.id);
+    }
+
+    updateNote(box, noteId, props) {
+        const notas = ((box.conf && box.conf.notas) || []).map(note =>
+            note.id === noteId ? Object.assign({}, note, props) : note);
+        this._store.updateBox(box.id, {conf: {notas}});
+        this._grid.queue_draw();
+        return box.conf.notas.find(n => n.id === noteId) || null;
+    }
+
+    moveNote(box, noteId, x, y) {
+        return this.updateNote(box, noteId, {
+            x: Math.max(0, Math.min(1, x)),
+            y: Math.max(0, Math.min(1, y)),
+        });
+    }
+
+    removeNote(box, noteId) {
+        const notas = ((box.conf && box.conf.notas) || []).filter(note => note.id !== noteId);
+        this._store.updateBox(box.id, {conf: {notas}});
+        this._grid.queue_draw();
+    }
+
+    /* El orden del array es el orden de dibujo: la ultima nota va encima. */
+    _reorderNote(box, noteId, alFrente) {
+        const notas = ((box.conf && box.conf.notas) || []).slice();
+        const i = notas.findIndex(n => n.id === noteId);
+        if (i < 0 || (alFrente ? i === notas.length - 1 : i === 0)) {
+            return;
+        }
+        const [nota] = notas.splice(i, 1);
+        if (alFrente) {
+            notas.push(nota);
+        } else {
+            notas.unshift(nota);
+        }
+        this._store.updateBox(box.id, {conf: {notas}});
+        this._grid.queue_draw();
+    }
+
+    bringNoteToFront(box, noteId) {
+        this._reorderNote(box, noteId, true);
+    }
+
+    sendNoteToBack(box, noteId) {
+        this._reorderNote(box, noteId, false);
+    }
+
     /* Celda del grid que contiene un punto local, sin salirse del grid. */
     cellAt(localX, localY) {
         const m = this._grid.metrics;
@@ -441,6 +521,18 @@ var BoxLayer = class {
                 localY < r.y || localY > r.y + r.height) {
                 continue;
             }
+            // La pizarra conserva el fondo como zona para mover el widget, pero
+            // sus notas tienen interacción propia y mandan sobre ese fondo.
+            if (box.tipo === 'pizarra') {
+                const notas = (box.conf && box.conf.notas) || [];
+                for (let note of notas.slice().reverse()) {
+                    const nr = this.noteRect(box, note);
+                    if (localX >= nr.x && localX <= nr.x + nr.width &&
+                        localY >= nr.y && localY <= nr.y + nr.height) {
+                        return {box, note, zone: 'note'};
+                    }
+                }
+            }
             // Un widget no lleva cabecera (estropearia el dibujo): se arrastra
             // desde cualquier punto y el clic derecho abre su menu ahi mismo.
             if (BoxStore.esWidget(box)) {
@@ -483,6 +575,10 @@ var BoxLayer = class {
             return false;
         }
         if (button === 3) {
+            if (hit.zone === 'note') {
+                this.showNoteMenu(hit.box, hit.note, event);
+                return true;
+            }
             if (hit.zone === 'header' || hit.zone === 'toggle') {
                 this.showBoxMenu(hit.box, event);
                 return true;
@@ -496,8 +592,45 @@ var BoxLayer = class {
             this.toggleCollapsed(hit.box);
             return true;
         }
+        if (hit.zone === 'note') {
+            const nr = this.noteRect(hit.box, hit.note);
+            const resizeHit = localX >= nr.x + nr.width - 20 && localY >= nr.y + nr.height - 20;
+            const type = event.get_event_type();
+            if (type === Gdk.EventType.DOUBLE_BUTTON_PRESS) {
+                this._askNote(hit.box, hit.note);
+                return true;
+            }
+            const br = this.rectFor(hit.box);
+            // Tocar una nota la pone encima; el almacen regenera los objetos,
+            // asi que se vuelve a buscar la nota por id.
+            this.bringNoteToFront(hit.box, hit.note.id);
+            const viva = hit.box.conf.notas.find(n => n.id === hit.note.id) || hit.note;
+            this._action = {
+                kind: resizeHit ? 'resizeNote' : 'note',
+                box: hit.box,
+                note: viva,
+                startX: localX,
+                startY: localY,
+                noteX: viva.x,
+                noteY: viva.y,
+                noteW: viva.w,
+                noteH: viva.h,
+                availableX: Math.max(1, br.width - nr.width - 16),
+                availableY: Math.max(1, br.height - nr.height - 16),
+                moved: false,
+            };
+            return true;
+        }
         if (hit.zone === 'header') {
-            const [, type] = [event, event.get_event_type()];
+            const type = event.get_event_type();
+            if (type === Gdk.EventType.DOUBLE_BUTTON_PRESS && hit.box.tipo === 'pizarra') {
+                const r = this.rectFor(hit.box);
+                this._askNote(hit.box, null, {
+                    x: Math.max(0, Math.min(1, (localX - r.x) / Math.max(1, r.width))),
+                    y: Math.max(0, Math.min(1, (localY - r.y) / Math.max(1, r.height))),
+                });
+                return true;
+            }
             if (type === Gdk.EventType.DOUBLE_BUTTON_PRESS && !BoxStore.esWidget(hit.box)) {
                 this.toggleCollapsed(hit.box);
                 return true;
@@ -607,7 +740,19 @@ var BoxLayer = class {
             return true;
         }
         action.moved = true;
-        if (action.kind === 'move') {
+        if (action.kind === 'note') {
+            action.note.x = Math.max(0, Math.min(1,
+                action.noteX + (localX - action.startX) / action.availableX));
+            action.note.y = Math.max(0, Math.min(1,
+                action.noteY + (localY - action.startY) / action.availableY));
+            this._grid.queue_draw();
+        } else if (action.kind === 'resizeNote') {
+            action.note.w = Math.max(0.12, Math.min(0.8,
+                action.noteW + (localX - action.startX) / action.availableX));
+            action.note.h = Math.max(0.12, Math.min(0.8,
+                action.noteH + (localY - action.startY) / action.availableY));
+            this._grid.queue_draw();
+        } else if (action.kind === 'move') {
             // Arrastrar fuera del monitor sigue mandando los eventos a esta
             // ventana, con coordenadas fuera de rango: de ahi se saca si la
             // caja va a parar a la otra pantalla.
@@ -687,6 +832,19 @@ var BoxLayer = class {
             this._action = null;
             return true;
         }
+        if (this._action.kind === 'note' || this._action.kind === 'resizeNote') {
+            const action = this._action;
+            this.updateNote(action.box, action.note.id, {
+                x: action.note.x,
+                y: action.note.y,
+                w: action.note.w,
+                h: action.note.h,
+            });
+            this._store.flush();
+            this._action = null;
+            this._grid.queue_draw();
+            return true;
+        }
         const {box, moved, kind} = this._action;
         const destino = this._action.destino || this._grid;
         this._action = null;
@@ -746,6 +904,10 @@ var BoxLayer = class {
                 this._drawPreview(cr, preview);
             } else {
                 this._drawBox(cr, box, this.rectFor(box), 1.0);
+            }
+            if (box.tipo === 'pizarra' && this._action && this._action.box.id === box.id &&
+                (this._action.kind === 'note' || this._action.kind === 'resizeNote')) {
+                this._drawNota(cr, box, this._action.note, 1.0, true);
             }
         }
         // Caja que viene arrastrada desde la otra pantalla: no esta en
@@ -873,6 +1035,124 @@ var BoxLayer = class {
             this._drawReloj(cr, box, r, alpha);
         } else if (box.tipo === 'clima') {
             this._drawClima(cr, box, r, alpha);
+        } else if (box.tipo === 'pizarra') {
+            this._drawPizarra(cr, box, r, alpha);
+        }
+    }
+
+    _drawPizarra(cr, box, r, alpha) {
+        const conf = box.conf || {};
+        const fondo = conf.fondo || 'corcho';
+        cr.save();
+        this._roundedRect(cr, r.x + 3, r.y + 3, r.width - 6, r.height - 6,
+            Math.max(2, CORNER_RADIUS - 2));
+        cr.clip();
+        const fondos = {
+            corcho: [0.47, 0.29, 0.14, 0.96],
+            oscura: [0.055, 0.075, 0.07, 0.96],
+            blanco: [0.88, 0.88, 0.84, 0.96],
+            cristal: [0.06, 0.07, 0.08, 0.34],
+        };
+        const c = fondos[fondo] || fondos.corcho;
+        cr.setSourceRGBA(c[0], c[1], c[2], c[3] * alpha);
+        cr.paint();
+
+        if (fondo === 'corcho') {
+            cr.setLineWidth(1);
+            for (let y = r.y + 8; y < r.y + r.height; y += 11) {
+                const desplazamiento = (Math.floor((y - r.y) / 11) % 2) * 7;
+                for (let x = r.x + 8 + desplazamiento; x < r.x + r.width; x += 17) {
+                    cr.setSourceRGBA(0.25, 0.12, 0.05, 0.16 * alpha);
+                    cr.arc(x, y, 1.1, 0, Math.PI * 2);
+                    cr.fill();
+                }
+            }
+        } else if (fondo === 'oscura') {
+            cr.setSourceRGBA(1, 1, 1, 0.035 * alpha);
+            cr.setLineWidth(1);
+            for (let y = r.y + 14; y < r.y + r.height; y += 18) {
+                cr.moveTo(r.x + 6, y);
+                cr.lineTo(r.x + r.width - 6, y + 2);
+            }
+            cr.stroke();
+        }
+        cr.restore();
+
+        const notas = conf.notas || [];
+        for (let note of notas) {
+            if (this._action && (this._action.kind === 'note' || this._action.kind === 'resizeNote')
+                && this._action.note.id === note.id) {
+                continue;
+            }
+            this._drawNota(cr, box, note, alpha);
+        }
+        if (!notas.length && r.width > 120 && r.height > 70) {
+            const vacio = this._layoutAjustado(cr, 'Doble clic para añadir una nota',
+                'Sans', Math.min(15, r.height * 0.10), r.width - 30, 10);
+            this._pintarTexto(cr, vacio,
+                r.x + Math.floor((r.width - vacio.width) / 2),
+                r.y + Math.floor((r.height - vacio.height) / 2), alpha, 0.55);
+        }
+    }
+
+    _drawNota(cr, box, note, alpha, esResize = false) {
+        const nr = this.noteRect(box, note);
+        const colores = {
+            amarillo: [1.0, 0.91, 0.42],
+            rosa: [1.0, 0.64, 0.72],
+            azul: [0.55, 0.82, 1.0],
+            verde: [0.62, 0.88, 0.61],
+            blanco: [0.95, 0.94, 0.88],
+        };
+        const c = colores[note.color] || colores.amarillo;
+        const rad = (note.rotacion || 0) * Math.PI / 180;
+        cr.save();
+        cr.translate(nr.x + nr.width / 2, nr.y + nr.height / 2);
+        cr.rotate(rad);
+        const x = -nr.width / 2;
+        const y = -nr.height / 2;
+
+        cr.setSourceRGBA(0, 0, 0, 0.24 * alpha);
+        this._roundedRect(cr, x + 3, y + 5, nr.width, nr.height, 3);
+        cr.fill();
+        cr.setSourceRGBA(c[0], c[1], c[2], (note.completada ? 0.68 : 0.96) * alpha);
+        this._roundedRect(cr, x, y, nr.width, nr.height, 3);
+        cr.fill();
+
+        const cintaW = Math.min(44, nr.width * 0.34);
+        cr.setSourceRGBA(1, 1, 1, 0.34 * alpha);
+        cr.rectangle(-cintaW / 2, y - 3, cintaW, Math.max(6, nr.height * 0.07));
+        cr.fill();
+
+        const pad = Math.max(7, Math.min(14, nr.width * 0.08));
+        const layout = PangoCairo.create_layout(cr);
+        const fd = Pango.FontDescription.from_string('Sans');
+        const px = Math.max(9, Math.min(17, Math.min(nr.width, nr.height) * 0.13));
+        fd.set_absolute_size(px * Pango.SCALE);
+        layout.set_font_description(fd);
+        layout.set_width(Math.max(1, nr.width - pad * 2) * Pango.SCALE);
+        layout.set_height(Math.max(1, nr.height - pad * 2) * Pango.SCALE);
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR);
+        layout.set_ellipsize(Pango.EllipsizeMode.END);
+        layout.set_text(note.texto || 'Nota', -1);
+        cr.moveTo(x + pad, y + pad);
+        cr.setSourceRGBA(0.12, 0.11, 0.09, (note.completada ? 0.55 : 0.90) * alpha);
+        PangoCairo.show_layout(cr, layout);
+
+        if (note.completada) {
+            cr.setSourceRGBA(0.10, 0.32, 0.15, 0.85 * alpha);
+            cr.setLineWidth(Math.max(2, px * 0.16));
+            cr.moveTo(x + nr.width - 24, y + 10);
+            cr.lineTo(x + nr.width - 18, y + 16);
+            cr.lineTo(x + nr.width - 9, y + 6);
+            cr.stroke();
+        }
+        cr.restore();
+
+        if (esResize) {
+            cr.setSourceRGBA(0.4, 0.4, 0.4, 0.8 * alpha);
+            cr.arc(nr.x + nr.width, nr.y + nr.height, 6, 0, Math.PI * 2);
+            cr.fill();
         }
     }
 
@@ -1284,7 +1564,62 @@ var BoxLayer = class {
         return pantallaItem;
     }
 
-    /* Menu del reloj y del clima. No comparte nada con el de las cajas salvo
+    showNoteMenu(box, note, event, anclaje = null) {
+        const menu = new Gtk.Menu();
+        const add = (label, callback) => {
+            const item = new Gtk.MenuItem({label});
+            item.connect('activate', callback);
+            menu.add(item);
+            return item;
+        };
+        add('Editar nota…', () => this._askNote(box, note));
+        const completar = new Gtk.CheckMenuItem({label: 'Completada'});
+        completar.set_active(!!note.completada);
+        completar.connect('toggled', item =>
+            this.updateNote(box, note.id, {completada: item.get_active()}));
+        menu.add(completar);
+
+        const colorItem = new Gtk.MenuItem({label: 'Color de la nota'});
+        const colorMenu = new Gtk.Menu();
+        let grupo = null;
+        for (let color of ['amarillo', 'rosa', 'azul', 'verde', 'blanco']) {
+            const opcion = new Gtk.RadioMenuItem({label: color[0].toUpperCase() + color.slice(1)});
+            if (grupo) {
+                opcion.join_group(grupo);
+            } else {
+                grupo = opcion;
+            }
+            opcion.set_active(note.color === color);
+            opcion.connect('toggled', item => {
+                if (item.get_active()) {
+                    this.updateNote(box, note.id, {color});
+                }
+            });
+            colorMenu.add(opcion);
+        }
+        colorItem.set_submenu(colorMenu);
+        menu.add(colorItem);
+        add('Duplicar nota', () => {
+            const copia = this.addNote(box, note.texto,
+                Math.min(1, note.x + 0.08), Math.min(1, note.y + 0.08));
+            this.updateNote(box, copia.id, {
+                w: note.w,
+                h: note.h,
+                color: note.color,
+                rotacion: note.rotacion,
+                completada: false,
+            });
+        });
+        menu.add(new Gtk.SeparatorMenuItem());
+        add('Traer al frente', () => this.bringNoteToFront(box, note.id));
+        add('Enviar atrás', () => this.sendNoteToBack(box, note.id));
+        menu.add(new Gtk.SeparatorMenuItem());
+        add('Eliminar nota', () => this.removeNote(box, note.id));
+        menu.show_all();
+        this._abrirMenu(menu, event, anclaje);
+    }
+
+    /* Menu del reloj, clima y pizarra. No comparte nada con el de las cajas salvo
      * color, brillo, fijar y pantalla: un widget no tiene iconos que ordenar.
      */
     showWidgetMenu(box, event, anclaje = null) {
@@ -1321,6 +1656,37 @@ var BoxLayer = class {
                 this._desktopManager.actualizarClima(box.id);
             });
             actualizar.set_sensitive(!!(conf.lat && conf.lon));
+        } else if (box.tipo === 'pizarra') {
+            add('Nueva nota…', () => this._askNote(box));
+            const fondoItem = new Gtk.MenuItem({label: 'Fondo de la pizarra'});
+            const fondoMenu = new Gtk.Menu();
+            let grupoFondo = null;
+            for (let [etiqueta, valor] of [
+                ['Corcho', 'corcho'],
+                ['Pizarra oscura', 'oscura'],
+                ['Tablero blanco', 'blanco'],
+                ['Cristal', 'cristal'],
+            ]) {
+                const opcion = new Gtk.RadioMenuItem({label: etiqueta});
+                if (grupoFondo) {
+                    opcion.join_group(grupoFondo);
+                } else {
+                    grupoFondo = opcion;
+                }
+                opcion.set_active((conf.fondo || 'corcho') === valor);
+                opcion.connect('toggled', item => {
+                    if (item.get_active()) {
+                        guardar({fondo: valor});
+                    }
+                });
+                fondoMenu.add(opcion);
+            }
+            fondoItem.set_submenu(fondoMenu);
+            menu.add(fondoItem);
+            const limpiar = add('Eliminar notas completadas', () => {
+                guardar({notas: (conf.notas || []).filter(note => !note.completada)});
+            });
+            limpiar.set_sensitive((conf.notas || []).some(note => note.completada));
         }
 
         menu.add(new Gtk.SeparatorMenuItem());
@@ -1485,6 +1851,61 @@ var BoxLayer = class {
         content.add(contentWidget);
         dialog.show_all();
         return dialog;
+    }
+
+    _askNote(box, note = null, position = null) {
+        const contenido = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 10});
+        const scroll = new Gtk.ScrolledWindow({
+            min_content_width: 360,
+            min_content_height: 150,
+            shadow_type: Gtk.ShadowType.IN,
+        });
+        const texto = new Gtk.TextView({wrap_mode: Gtk.WrapMode.WORD_CHAR});
+        texto.get_buffer().set_text(note ? note.texto : '', -1);
+        scroll.add(texto);
+        contenido.pack_start(scroll, true, true, 0);
+
+        const opciones = new Gtk.Box({orientation: Gtk.Orientation.HORIZONTAL, spacing: 12});
+        opciones.pack_start(new Gtk.Label({label: 'Color', xalign: 0}), false, false, 0);
+        const colores = new Gtk.ComboBoxText();
+        for (let color of ['amarillo', 'rosa', 'azul', 'verde', 'blanco']) {
+            colores.append(color, color[0].toUpperCase() + color.slice(1));
+        }
+        colores.set_active_id(note ? note.color : 'amarillo');
+        opciones.pack_start(colores, false, false, 0);
+        const completada = new Gtk.CheckButton({
+            label: 'Completada',
+            active: note ? !!note.completada : false,
+        });
+        opciones.pack_end(completada, false, false, 0);
+        contenido.pack_start(opciones, false, false, 0);
+
+        const dialog = this._dialog(note ? 'Editar nota' : 'Nueva nota', contenido);
+        dialog.connect('response', (self, response) => {
+            if (response === Gtk.ResponseType.OK) {
+                const buffer = texto.get_buffer();
+                const [inicio, fin] = buffer.get_bounds();
+                const valor = buffer.get_text(inicio, fin, false).trim();
+                if (note) {
+                    this.updateNote(box, note.id, {
+                        texto: valor,
+                        color: colores.get_active_id(),
+                        completada: completada.get_active(),
+                    });
+                } else {
+                    const creada = this.addNote(box, valor || 'Nota',
+                        position ? position.x : 0.08,
+                        position ? position.y : 0.10);
+                    this.updateNote(box, creada.id, {
+                        color: colores.get_active_id(),
+                        completada: completada.get_active(),
+                    });
+                }
+                this._store.flush();
+            }
+            self.destroy();
+        });
+        texto.grab_focus();
     }
 
     _askName(box) {

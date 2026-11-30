@@ -519,6 +519,23 @@ tienda.updateBox(clima.id, {conf: {ultimo: {temp: 14, texto: 'Nublado'}}});
 check('la ultima lectura sobrevive a la fusion',
     [clima.conf.lugar, clima.conf.ultimo.temp], ['Santiago', 14]);
 
+const pizarra = tienda.addBox({nombre: 'Ideas', tipo: 'pizarra', col: 0, row: 3, cols: 5, rows: 4,
+    conf: {fondo: 'blanco', notas: [
+        {id: 'n1', texto: '  Llamar a soporte  ', x: -1, y: 2, w: 0, h: 4,
+            color: 'inventado', rotacion: 30, completada: 1},
+    ]}});
+check('la pizarra conserva su tipo', pizarra.tipo, 'pizarra');
+check('la pizarra sanea fondo y notas',
+    [pizarra.conf.fondo, pizarra.conf.notas.length, pizarra.conf.notas[0].texto,
+        pizarra.conf.notas[0].x, pizarra.conf.notas[0].y,
+        pizarra.conf.notas[0].w, pizarra.conf.notas[0].h,
+        pizarra.conf.notas[0].color, pizarra.conf.notas[0].rotacion,
+        pizarra.conf.notas[0].completada],
+    ['blanco', 1, 'Llamar a soporte', 0, 1, 0.12, 0.8, 'amarillo', 3, true]);
+const pizarraVacia = tienda.addBox({nombre: 'Pizarra', tipo: 'pizarra'});
+check('la pizarra nace con corcho y sin notas',
+    [pizarraVacia.conf.fondo, pizarraVacia.conf.notas.length], ['corcho', 0]);
+
 // un PDF del escritorio va a la caja de iconos, nunca a un widget
 const pdf = {uri: 'file:///x/informe.pdf', fileName: 'informe.pdf', attributeContentType: 'application/pdf'};
 check('las reglas no capturan iconos para un widget', tienda.boxIdFor(pdf), cajaIconos.id);
@@ -528,6 +545,15 @@ check('ni aunque el widget tenga reglas escritas a mano', tienda.boxIdFor(pdf), 
 const gridW = {monitorIndex: 0, queue_draw: () => {}, metrics};
 const layerW = new BoxLayer.BoxLayer(gridW, tienda, manager);
 gridW.boxLayer = layerW;
+const nuevaNota = layerW.addNote(pizarraVacia, 'Preparar reunión', 0.5, 0.6);
+check('se puede añadir una nota a la pizarra',
+    [pizarraVacia.conf.notas.length, nuevaNota.texto, nuevaNota.x, nuevaNota.y],
+    [1, 'Preparar reunión', 0.5, 0.6]);
+layerW.moveNote(pizarraVacia, nuevaNota.id, 2, -1);
+check('mover una nota conserva coordenadas normalizadas',
+    [pizarraVacia.conf.notas[0].x, pizarraVacia.conf.notas[0].y], [1, 0]);
+layerW.removeNote(pizarraVacia, nuevaNota.id);
+check('se puede eliminar una nota', pizarraVacia.conf.notas.length, 0);
 check('un widget no ofrece celdas para iconos', layerW.cellsInside(reloj).length, 0);
 check('una caja normal si', layerW.cellsInside(cajaIconos).length, 9);
 check('y por eso su capacidad es cero (ni scroll ni crecimiento)',
@@ -540,8 +566,40 @@ check('el widget entero es zona de arrastre (no solo la cabecera)',
     layerW.hitTest(rw.x + rw.width / 2, rw.y + rw.height / 2).zone, 'header');
 check('salvo la esquina, que redimensiona',
     layerW.hitTest(rw.x + rw.width - 4, rw.y + rw.height - 4).zone, 'resize');
+const rn = layerW.noteRect(pizarra, pizarra.conf.notas[0]);
+check('la pizarra tiene un render propio', typeof layerW._drawPizarra, 'function');
+check('las notas tienen editor y menu propio',
+    [typeof layerW._askNote, typeof layerW.showNoteMenu], ['function', 'function']);
+const hitNota = layerW.hitTest(rn.x + rn.width / 2, rn.y + rn.height / 2);
+check('una nota adhesiva tiene su propia zona interactiva', hitNota.zone, 'note');
+check('el hit de una nota devuelve su identificador', hitNota.note.id, 'n1');
+const antesNota = [pizarra.conf.notas[0].x, pizarra.conf.notas[0].y];
+check('presionar una nota inicia su arrastre',
+    layerW.onButtonPress(rn.x + rn.width / 2, rn.y + rn.height / 2, fakeEvent(1)), true);
+layerW.onMotion(rn.x + rn.width / 2 + 80, rn.y + rn.height / 2 - 80);
+layerW.onButtonRelease();
+check('arrastrar una nota cambia su posicion dentro de la pizarra',
+    [pizarra.conf.notas[0].x > antesNota[0], pizarra.conf.notas[0].y < antesNota[1]], [true, true]);
+const antesW = pizarra.conf.notas[0].w;
+const nr = layerW.noteRect(pizarra, pizarra.conf.notas[0]);
+layerW.onButtonPress(nr.x + nr.width - 5, nr.y + nr.height - 5, fakeEvent(1));
+layerW.onMotion(nr.x + nr.width - 5 + 40, nr.y + nr.height - 5 + 20);
+layerW.onButtonRelease();
+check('redimensionar una nota cambia su tamaño', pizarra.conf.notas[0].w > antesW, true);
 layerW.toggleCollapsed(reloj);
 check('un widget no se pliega', reloj.plegada, false);
+
+// --- capas: el orden del array es el orden de dibujo (la ultima va encima) ---
+const capas = tienda.addBox({nombre: 'Capas', tipo: 'pizarra', col: 8, row: 5, cols: 5, rows: 4});
+const ca = layerW.addNote(capas, 'A', 0.1, 0.1);
+const cb = layerW.addNote(capas, 'B', 0.5, 0.5);
+const cc = layerW.addNote(capas, 'C', 0.8, 0.8);
+const ids = () => capas.conf.notas.map(n => n.texto).join('');
+layerW.bringNoteToFront(capas, ca.id);
+check('traer al frente deja la nota la ultima', ids(), 'BCA');
+layerW.sendNoteToBack(capas, cc.id);
+check('enviar atras la deja la primera', ids(), 'CBA');
+check('traer al frente la que ya esta delante no cambia nada', (layerW.bringNoteToFront(capas, ca.id), ids()), 'CBA');
 layerW.destroy();
 
 print(fallos === 0 ? '\nTodo correcto' : `\n${fallos} comprobaciones fallidas`);

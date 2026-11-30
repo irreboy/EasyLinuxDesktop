@@ -19,7 +19,12 @@ const boxes = [
     {id: 'b1', nombre: 'Proyectos Vzion', monitor: 0, col: 0, row: 0, cols: 4, rows: 5, plegada: false, color: 'azul', reglas: []},
     {id: 'b2', nombre: 'Accesos rapidos', monitor: 0, col: 5, row: 0, cols: 3, rows: 3, plegada: false, color: 'verde', reglas: []},
     {id: 'b3', nombre: 'Descargas (plegada)', monitor: 0, col: 5, row: 4, cols: 5, rows: 3, plegada: true, color: 'ambar', reglas: []},
-    {id: 'b4', nombre: 'Un nombre larguisimo que no cabe en la cabecera', monitor: 0, col: 11, row: 1, cols: 4, rows: 4, plegada: false, color: null, reglas: []},
+    {id: 'b4', nombre: 'Pizarra', tipo: 'pizarra', monitor: 0, col: 11, row: 1, cols: 4, rows: 4, plegada: false, color: 'ambar', reglas: [],
+        conf: {fondo: 'corcho', notas: [
+            {id: 'n1', texto: 'Revisar Proxmox', x: 0.06, y: 0.08, w: 0.34, h: 0.25, color: 'amarillo', rotacion: -2},
+            {id: 'n2', texto: 'Preparar propuesta para Vzion', x: 0.53, y: 0.18, w: 0.38, h: 0.28, color: 'rosa', rotacion: 1.5},
+            {id: 'n3', texto: 'Actualizar respaldos', x: 0.22, y: 0.66, w: 0.36, h: 0.22, color: 'verde', rotacion: 1, completada: true},
+        ]}},
     {id: 'b5', nombre: 'Rojo', monitor: 0, col: 0, row: 6, cols: 2, rows: 3, plegada: false, color: 'rojo', reglas: []},
     {id: 'b6', nombre: 'Violeta', monitor: 0, col: 3, row: 6, cols: 2, rows: 3, plegada: false, color: 'violeta', reglas: []},
     {id: 'b7', nombre: 'Turquesa', monitor: 0, col: 6, row: 7, cols: 3, rows: 2, plegada: false, color: 'turquesa', reglas: []},

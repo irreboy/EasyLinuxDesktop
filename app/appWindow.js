@@ -36,6 +36,7 @@ const TITULOS = {
 const TIPOS_WIDGET = {
     reloj: ['🕒', 'Reloj'],
     clima: ['⛅', 'Clima'],
+    pizarra: ['🗒', 'Pizarra'],
 };
 
 var AppWindow = class {
@@ -358,6 +359,8 @@ var AppWindow = class {
             false, false, 0);
         arriba.pack_start(this._boton('Nuevo clima', () => this._nuevoWidget('clima', 2, 2)),
             false, false, 0);
+        arriba.pack_start(this._boton('Nueva pizarra', () => this._nuevoWidget('pizarra', 5, 4)),
+            false, false, 0);
         const ayuda = new Gtk.Label({
             label: 'Un widget se mueve y se redimensiona como una caja, pero no guarda iconos.',
             xalign: 1,
@@ -441,6 +444,8 @@ var AppWindow = class {
                 partes.push(box.conf.lugar || 'sin ciudad');
             } else if (box.tipo === 'reloj') {
                 partes.push(box.conf.formato24 ? '24 h' : '12 h');
+            } else if (box.tipo === 'pizarra') {
+                partes.push(`${(box.conf.notas || []).length} notas`);
             }
             if (box.bloqueada) {
                 partes.push('fijado');
@@ -515,6 +520,20 @@ var AppWindow = class {
                 () => this._dm.actualizarClima(box.id));
             actualizar.set_sensitive(!!(box.conf.lat && box.conf.lon));
             linea.pack_end(actualizar, false, false, 0);
+        } else if (box.tipo === 'pizarra') {
+            linea.pack_start(this._boton('Nueva nota…',
+                () => this._capaDe(box)._askNote(box)), false, false, 0);
+            const fondo = new Gtk.ComboBoxText();
+            fondo.append('corcho', 'Corcho');
+            fondo.append('oscura', 'Pizarra oscura');
+            fondo.append('blanco', 'Tablero blanco');
+            fondo.append('cristal', 'Cristal');
+            fondo.set_active_id(box.conf.fondo || 'corcho');
+            fondo.connect('changed', self => guardar({fondo: self.get_active_id()}));
+            linea.pack_start(fondo, false, false, 0);
+            linea.pack_end(new Gtk.Label({
+                label: `${(box.conf.notas || []).length} notas`,
+            }), false, false, 0);
         }
         this._ajustesWidget.pack_start(linea, false, false, 0);
         this._ajustesWidget.show_all();
@@ -589,7 +608,7 @@ var AppWindow = class {
 
         const texto = new Gtk.Label({
             label: 'Organiza el escritorio en cajas con título, plegables, que se llenan\n' +
-                   'solas según reglas; añade widgets de reloj y clima, y gestiona los\n' +
+                   'solas según reglas; añade widgets de reloj, clima y pizarra, y gestiona los\n' +
                    'fondos de pantalla.\n\n' +
                    'En el escritorio:\n' +
                    '  · clic derecho en el fondo → nueva caja, nuevo widget, fondos\n' +
