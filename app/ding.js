@@ -167,7 +167,7 @@ var dbusManager = null;
 
 // Use different AppIDs to allow to test it from a command line while the main desktop is also running from the extension
 const dingApp = new Gtk.Application({
-    application_id: asDesktop ? 'net.vzion.cajas' : 'net.vzion.cajastest',
+    application_id: asDesktop ? 'io.github.irreboy.Cajas' : 'io.github.irreboy.CajasTest',
     flags: Gio.ApplicationFlags.HANDLES_COMMAND_LINE | Gio.ApplicationFlags.REPLACE,
 });
 
@@ -179,7 +179,7 @@ dingApp.connect('startup', () => {
      * necesita ser hijo del shell para anclarse al escritorio en Wayland):
      * invoca esta accion por D-Bus y la ventana la abre el que ya corre.
      *
-     *   gapplication action net.vzion.cajas configurar '"cajas"'
+     *   gapplication action io.github.irreboy.Cajas configurar '"cajas"'
      */
     const configurar = Gio.SimpleAction.new('configurar', GLib.VariantType.new('s'));
     configurar.connect('activate', (accion, parametro) => {

@@ -230,7 +230,7 @@ export default class DING extends Extension {
         * passing the URIs as parameters, and delegate that to the DING Gnome Shell extension. This is easily done
         * with a GLib.SimpleAction.
         */
-        this.data.dbusConnectionId = Gio.bus_own_name(Gio.BusType.SESSION, 'net.vzion.cajasextension', Gio.BusNameOwnerFlags.NONE, null, (connection, name) => {
+        this.data.dbusConnectionId = Gio.bus_own_name(Gio.BusType.SESSION, 'io.github.irreboy.CajasExtension', Gio.BusNameOwnerFlags.NONE, null, (connection, name) => {
             this.data.dbusConnection = connection;
 
             this.data.doCopy = new Gio.SimpleAction({

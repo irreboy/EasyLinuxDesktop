@@ -44,7 +44,7 @@ entrar directo a una seccion).
 > que tocas ahi se ve al instante y no hay dos copias de los datos. El
 > lanzador no arranca nada: ese proceso tiene que ser hijo del shell para
 > anclarse a la capa del fondo en Wayland, asi que lo que hace es pedirle por
-> D-Bus que muestre la ventana (`gapplication action net.vzion.cajas
+> D-Bus que muestre la ventana (`gapplication action io.github.irreboy.Cajas
 > configurar`). Si la extension no esta activa, el lanzador lo dice en vez de
 > abrir una ventana muerta.
 

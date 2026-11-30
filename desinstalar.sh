@@ -2,7 +2,7 @@
 # Desinstala Cajas de Escritorio y devuelve los iconos de Zorin.
 set -euo pipefail
 
-UUID="cajas-escritorio@vzion.net"
+UUID="cajas-escritorio@irreboy.github.io"
 ZORIN_UUID="zorin-desktop-icons@zorinos.com"
 
 gnome-extensions disable "$UUID" 2>/dev/null || true

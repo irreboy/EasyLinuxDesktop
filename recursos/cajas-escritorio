@@ -11,7 +11,7 @@
 set -u
 SECCION="${1:-cajas}"
 
-for APPID in net.vzion.cajas net.vzion.cajastest; do
+for APPID in io.github.irreboy.Cajas io.github.irreboy.CajasTest; do
     if gapplication action "$APPID" configurar "\"$SECCION\"" 2>/dev/null; then
         exit 0
     fi

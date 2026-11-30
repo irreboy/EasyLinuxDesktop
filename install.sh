@@ -2,7 +2,7 @@
 # Instala Cajas de Escritorio como extension de GNOME Shell del usuario.
 set -euo pipefail
 
-UUID="cajas-escritorio@vzion.net"
+UUID="cajas-escritorio@irreboy.github.io"
 ZORIN_UUID="zorin-desktop-icons@zorinos.com"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEST="$HOME/.local/share/gnome-shell/extensions/$UUID"

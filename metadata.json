@@ -1,8 +1,15 @@
 {
     "description": "Organiza el escritorio en cajas: contenedores con título, plegables, con auto-clasificación de archivos por reglas. Fork de Desktop Icons NG / Zorin Desktop Icons.",
     "name": "Cajas de Escritorio",
-    "shell-version": ["46", "47", "48", "49", "50"],
-    "uuid": "cajas-escritorio@vzion.net",
+    "shell-version": [
+        "46",
+        "47",
+        "48",
+        "49",
+        "50"
+    ],
+    "uuid": "cajas-escritorio@irreboy.github.io",
     "version": 1,
-    "settings-schema": "org.gnome.shell.extensions.cajas-escritorio"
+    "settings-schema": "org.gnome.shell.extensions.cajas-escritorio",
+    "url": "https://github.com/irreboy/EasyLinuxDesktop"
 }

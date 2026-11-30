@@ -1005,7 +1005,7 @@ function init() {
 
     extensionControl = Gio.DBusActionGroup.get(
         Gio.DBus.session,
-        'net.vzion.cajasextension',
+        'io.github.irreboy.CajasExtension',
         '/com/rastersoft/dingextension/control'
     );
 
